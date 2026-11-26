@@ -52,7 +52,15 @@ export function createProjection(camera, width, height) {
 
   // Clips a world-space polygon against cz >= NEAR_Z so nearby runway/island quads never tear
   function projectPolygon(worldVerts) {
-    const camVerts = worldVerts.map((v) => toCameraSpace(v.x, v.y, v.z));
+    const camVerts = worldVerts.map((v) => {
+      const c = toCameraSpace(v.x, v.y, v.z);
+      if (v.r !== undefined) {
+        c.r = v.r;
+        c.g = v.g;
+        c.b = v.b;
+      }
+      return c;
+    });
     const clipped = [];
     for (let i = 0; i < camVerts.length; i++) {
       const curr = camVerts[i];
@@ -61,11 +69,17 @@ export function createProjection(camera, width, height) {
       const prevIn = prev.cz >= NEAR_Z;
       if (currIn !== prevIn) {
         const t = (NEAR_Z - prev.cz) / (curr.cz - prev.cz);
-        clipped.push({
+        const clipPt = {
           cx: prev.cx + (curr.cx - prev.cx) * t,
           cy: prev.cy + (curr.cy - prev.cy) * t,
           cz: NEAR_Z,
-        });
+        };
+        if (prev.r !== undefined && curr.r !== undefined) {
+          clipPt.r = prev.r + (curr.r - prev.r) * t;
+          clipPt.g = prev.g + (curr.g - prev.g) * t;
+          clipPt.b = prev.b + (curr.b - prev.b) * t;
+        }
+        clipped.push(clipPt);
       }
       if (currIn) clipped.push(curr);
     }
@@ -80,6 +94,11 @@ export function createProjection(camera, width, height) {
 
     for (let i = 0; i < clipped.length; i++) {
       const p = projectCameraPoint(clipped[i].cx, clipped[i].cy, clipped[i].cz);
+      if (clipped[i].r !== undefined) {
+        p.r = clipped[i].r;
+        p.g = clipped[i].g;
+        p.b = clipped[i].b;
+      }
       pts.push(p);
       czSum += p.cz;
       if (p.sx < minX) minX = p.sx;
@@ -331,16 +350,83 @@ function renderLagoonContours(ctx, projection, world) {
   }
 }
 
+function drawVertexShadedTri(ctx, p0, p1, p2, fallbackColor) {
+  const dr = Math.max(p0.r, p1.r, p2.r) - Math.min(p0.r, p1.r, p2.r);
+  const dg = Math.max(p0.g, p1.g, p2.g) - Math.min(p0.g, p1.g, p2.g);
+  const db = Math.max(p0.b, p1.b, p2.b) - Math.min(p0.b, p1.b, p2.b);
+
+  ctx.beginPath();
+  ctx.moveTo(p0.sx, p0.sy);
+  ctx.lineTo(p1.sx, p1.sy);
+  ctx.lineTo(p2.sx, p2.sy);
+  ctx.closePath();
+
+  let fillStyle = fallbackColor;
+  if (Math.max(dr, dg, db) >= 6) {
+    const tri = [p0, p1, p2];
+    let ia = 0, ib = 1, maxD2 = -1;
+    for (let i = 0; i < 3; i++) {
+      for (let j = i + 1; j < 3; j++) {
+        const d2 = (tri[j].r - tri[i].r) ** 2 + (tri[j].g - tri[i].g) ** 2 + (tri[j].b - tri[i].b) ** 2;
+        if (d2 > maxD2) { maxD2 = d2; ia = i; ib = j; }
+      }
+    }
+    const ic = 3 - ia - ib;
+    const pa = tri[ia], pb = tri[ib], pc = tri[ic];
+    const axR = pb.r - pa.r, axG = pb.g - pa.g, axB = pb.b - pa.b;
+    const uc = Math.max(0, Math.min(1, ((pc.r - pa.r) * axR + (pc.g - pa.g) * axG + (pc.b - pa.b) * axB) / (maxD2 || 1)));
+    const u = [0, 0, 0];
+    u[ia] = 0; u[ib] = 1; u[ic] = uc;
+
+    const x10 = p1.sx - p0.sx, y10 = p1.sy - p0.sy;
+    const x20 = p2.sx - p0.sx, y20 = p2.sy - p0.sy;
+    const det = x10 * y20 - x20 * y10;
+    if (Math.abs(det) > 6) {
+      const u10 = u[1] - u[0], u20 = u[2] - u[0];
+      const dudx = (u10 * y20 - u20 * y10) / det;
+      const dudy = (x10 * u20 - x20 * u10) / det;
+      const g2 = dudx * dudx + dudy * dudy;
+      if (g2 > 1e-6) {
+        const gx0 = p0.sx - (u[0] * dudx) / g2;
+        const gy0 = p0.sy - (u[0] * dudy) / g2;
+        const gx1 = p0.sx + ((1 - u[0]) * dudx) / g2;
+        const gy1 = p0.sy + ((1 - u[0]) * dudy) / g2;
+        if (Math.hypot(gx1 - gx0, gy1 - gy0) < 4000) {
+          const grad = ctx.createLinearGradient(gx0, gy0, gx1, gy1);
+          grad.addColorStop(0, `rgb(${Math.round(pa.r)},${Math.round(pa.g)},${Math.round(pa.b)})`);
+          if (uc > 0.04 && uc < 0.96) {
+            grad.addColorStop(uc, `rgb(${Math.round(pc.r)},${Math.round(pc.g)},${Math.round(pc.b)})`);
+          }
+          grad.addColorStop(1, `rgb(${Math.round(pb.r)},${Math.round(pb.g)},${Math.round(pb.b)})`);
+          fillStyle = grad;
+        }
+      }
+    }
+  }
+
+  ctx.fillStyle = fillStyle;
+  ctx.fill();
+  ctx.strokeStyle = fillStyle;
+  ctx.lineWidth = 0.8;
+  ctx.stroke();
+}
+
 function collectTerrainDrawables(ctx, drawables, projection, world) {
   const patches = world.patches;
   for (let i = 0; i < patches.length; i++) {
     const patch = patches[i];
-    const poly = projection.projectPolygon([patch.v0, patch.v1, patch.v2, patch.v3]);
+    const poly = projection.projectPolygon(patch.verts);
     if (!poly || poly.cz > 2900) continue;
     drawables.push({
       cz: poly.cz,
       draw: () => {
         const pts = poly.pts;
+        if (patch.shaded && poly.cz < 1050) {
+          for (let t = 1; t < pts.length - 1; t++) {
+            drawVertexShadedTri(ctx, pts[0], pts[t], pts[t + 1], patch.color);
+          }
+          return;
+        }
         ctx.beginPath();
         ctx.moveTo(pts[0].sx, pts[0].sy);
         for (let k = 1; k < pts.length; k++) ctx.lineTo(pts[k].sx, pts[k].sy);

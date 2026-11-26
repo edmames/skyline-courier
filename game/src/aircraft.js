@@ -121,12 +121,12 @@ function buildAircraftPolygons(plane) {
   pushQuad([rud, 0.38, -4.58], [0, 0.34, -4.12], [0, 1.88, -4.18], [rud * 0.85, 1.84, -4.52], PALETTE.crimson);
 
   // Spinning 3-blade propeller
-  const bladeLen = 1.46, w = 0.12;
+  const bladeLen = 1.32, w = 0.11;
   for (let b = 0; b < 3; b++) {
     const a = plane.propAngle + (b * Math.PI * 2) / 3;
     const c = Math.cos(a), s = Math.sin(a);
-    pushQuad([-s * w, c * w, 3.88], [s * w, -c * w, 3.88], [c * bladeLen * 0.84 + s * w * 0.7, s * bladeLen * 0.84 - c * w * 0.7, 3.9], [c * bladeLen * 0.84 - s * w * 0.7, s * bladeLen * 0.84 + c * w * 0.7, 3.9], PALETTE.prop, { emissive: 0.12 });
-    pushQuad([c * bladeLen * 0.84 - s * w * 0.65, s * bladeLen * 0.84 + c * w * 0.65, 3.91], [c * bladeLen * 0.84 + s * w * 0.65, s * bladeLen * 0.84 - c * w * 0.65, 3.91], [c * bladeLen + s * w * 0.45, s * bladeLen - c * w * 0.45, 3.91], [c * bladeLen - s * w * 0.45, s * bladeLen + c * w * 0.45, 3.91], PALETTE.propTip, { emissive: 0.35 });
+    pushQuad([-s * w, c * w, 3.88], [s * w, -c * w, 3.88], [c * bladeLen * 0.84 + s * w * 0.7, s * bladeLen * 0.84 - c * w * 0.7, 3.9], [c * bladeLen * 0.84 - s * w * 0.7, s * bladeLen * 0.84 + c * w * 0.7, 3.9], PALETTE.prop, { emissive: 0.08 });
+    pushQuad([c * bladeLen * 0.84 - s * w * 0.65, s * bladeLen * 0.84 + c * w * 0.65, 3.91], [c * bladeLen * 0.84 + s * w * 0.65, s * bladeLen * 0.84 - c * w * 0.65, 3.91], [c * bladeLen + s * w * 0.45, s * bladeLen - c * w * 0.45, 3.91], [c * bladeLen - s * w * 0.45, s * bladeLen + c * w * 0.45, 3.91], PALETTE.propTip, { emissive: 0.28 });
   }
 
   return faces;
@@ -220,21 +220,21 @@ export function drawMailPlaneChase(ctx, projection, plane, world, worldTime) {
     const propCenter = toWorld(plane, basis, 0, 0, 3.9);
     const propProj = projection.projectPoint(propCenter.x, propCenter.y, propCenter.z);
     if (propProj) {
-      const discR = propProj.scale * 1.46;
+      const discR = propProj.scale * 1.32;
       ctx.save();
       ctx.beginPath();
       for (let k = 0; k <= 20; k++) {
         const ang = (k / 20) * Math.PI * 2;
-        const rim = toWorld(plane, basis, Math.cos(ang) * 1.46, Math.sin(ang) * 1.46, 3.9);
+        const rim = toWorld(plane, basis, Math.cos(ang) * 1.32, Math.sin(ang) * 1.32, 3.9);
         const rp = projection.projectPoint(rim.x, rim.y, rim.z);
         if (!rp) continue;
         if (k === 0) ctx.moveTo(rp.sx, rp.sy); else ctx.lineTo(rp.sx, rp.sy);
       }
       ctx.closePath();
-      const blurGrad = ctx.createRadialGradient(propProj.sx, propProj.sy, discR * 0.12, propProj.sx, propProj.sy, discR);
-      blurGrad.addColorStop(0, 'rgba(255, 250, 235, 0.26)');
-      blurGrad.addColorStop(0.75, 'rgba(225, 235, 240, 0.16)');
-      blurGrad.addColorStop(1, 'rgba(255, 245, 210, 0.32)');
+      const blurGrad = ctx.createRadialGradient(propProj.sx, propProj.sy, discR * 0.18, propProj.sx, propProj.sy, discR);
+      blurGrad.addColorStop(0, 'rgba(255, 250, 235, 0.06)');
+      blurGrad.addColorStop(0.72, 'rgba(225, 235, 240, 0.04)');
+      blurGrad.addColorStop(1, 'rgba(255, 245, 210, 0.10)');
       ctx.fillStyle = blurGrad;
       ctx.fill();
       ctx.restore();
@@ -264,28 +264,28 @@ export function drawMailPlaneChase(ctx, projection, plane, world, worldTime) {
     }
   }
 
-  drawNavLight(ctx, projection, toWorld(plane, basis, -5.82, 1.02, 0.85), '#ff3b30', 'rgba(255, 65, 50, 0.55)', 0.34);
-  drawNavLight(ctx, projection, toWorld(plane, basis, 5.82, 1.02, 0.85), '#30f274', 'rgba(48, 242, 116, 0.55)', 0.34);
+  drawNavLight(ctx, projection, toWorld(plane, basis, -5.82, 1.02, 0.85), '#ff3b30', 'rgba(255, 65, 50, 0.45)', 0.24);
+  drawNavLight(ctx, projection, toWorld(plane, basis, 5.82, 1.02, 0.85), '#30f274', 'rgba(48, 242, 116, 0.45)', 0.24);
   const strobePulse = 0.55 + 0.45 * Math.max(0, Math.sin(worldTime * 8.5));
-  drawNavLight(ctx, projection, toWorld(plane, basis, 0, 1.9, -4.18), '#fffaf0', `rgba(255, 248, 220, ${(0.65 * strobePulse).toFixed(2)})`, 0.26 + strobePulse * 0.22);
+  drawNavLight(ctx, projection, toWorld(plane, basis, 0, 1.9, -4.18), '#fffaf0', `rgba(255, 248, 220, ${(0.24 * strobePulse).toFixed(2)})`, 0.06 + strobePulse * 0.03);
 }
 
 function drawNavLight(ctx, projection, worldPos, coreColor, glowColor, radiusMeters) {
   const p = projection.projectPoint(worldPos.x, worldPos.y, worldPos.z);
   if (!p) return;
-  const r = Math.max(3.5, p.scale * radiusMeters);
-  const grad = ctx.createRadialGradient(p.sx, p.sy, r * 0.12, p.sx, p.sy, r * 2.2);
+  const r = Math.max(2.0, p.scale * radiusMeters);
+  const grad = ctx.createRadialGradient(p.sx, p.sy, r * 0.12, p.sx, p.sy, r * 1.85);
   grad.addColorStop(0, coreColor);
   grad.addColorStop(0.38, glowColor);
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(p.sx, p.sy, r * 2.2, 0, Math.PI * 2);
+  ctx.arc(p.sx, p.sy, r * 1.85, 0, Math.PI * 2);
   ctx.fill();
 
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(p.sx, p.sy, Math.max(1.8, r * 0.34), 0, Math.PI * 2);
+  ctx.arc(p.sx, p.sy, Math.max(1.2, r * 0.3), 0, Math.PI * 2);
   ctx.fill();
 }
 
@@ -293,11 +293,11 @@ export function drawCockpitOverlay(ctx, width, height, plane) {
   ctx.save();
   const cx = width * 0.5;
   const noseY = height * 0.69 + plane.pitchRate * 14;
-  const propR = Math.min(width, height) * 0.23;
+  const propR = Math.min(width, height) * 0.22;
 
   const propGrad = ctx.createRadialGradient(cx, noseY - propR * 0.18, 12, cx, noseY - propR * 0.18, propR);
-  propGrad.addColorStop(0, 'rgba(255, 250, 235, 0.22)');
-  propGrad.addColorStop(0.8, 'rgba(220, 235, 245, 0.1)');
+  propGrad.addColorStop(0, 'rgba(255, 250, 235, 0.10)');
+  propGrad.addColorStop(0.8, 'rgba(220, 235, 245, 0.05)');
   propGrad.addColorStop(1, 'rgba(255, 245, 215, 0)');
   ctx.fillStyle = propGrad;
   ctx.beginPath();

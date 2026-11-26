@@ -94,51 +94,72 @@ export function evaluateRawHeight(x, z) {
   return height;
 }
 
-function computeBiomeColor(rawY, x, z, normal) {
+function computeBiomeRgb(rawY, x, z, normal) {
   const vDist = Math.hypot(x - VOLCANO.x, z - VOLCANO.z);
   if (vDist < VOLCANO.craterRadius * 0.86 && rawY > 175) {
     const glow = 0.5 + 0.5 * Math.sin(x * 0.12 + z * 0.11);
-    return rgbString(248, 96 + glow * 72, 24);
+    return [248, clampByte(96 + glow * 72), 24];
   }
 
   const ndotl = Math.max(0, normal.x * SUN_DIRECTION.x + normal.y * SUN_DIRECTION.y + normal.z * SUN_DIRECTION.z);
   const sky = 0.44 + 0.22 * normal.y;
   const sun = ndotl * 0.68;
 
-  let r = 70, g = 150, b = 80;
-  if (rawY < 6.4) {
-    const t = smoothstep(0.0, 6.4, rawY);
-    r = lerp(242, 212, t);
-    g = lerp(220, 188, t);
-    b = lerp(162, 114, t);
-  } else if (vDist < VOLCANO.radius * 0.68 && rawY > 92) {
-    const t = smoothstep(92, 222, rawY);
-    r = lerp(90, 66, t);
-    g = lerp(82, 56, t);
-    b = lerp(74, 54, t);
-    if (vDist < VOLCANO.craterRadius * 1.18 && rawY > 195) {
-      r += 38;
-      g += 14;
+  const sandWetT = smoothstep(-0.35, 2.5, rawY);
+  const sandR = lerp(244, 218, sandWetT);
+  const sandG = lerp(222, 192, sandWetT);
+  const sandB = lerp(164, 118, sandWetT);
+
+  const ripple = Math.sin(x * 0.045 + z * 0.038) * 0.55 + Math.cos(x * 0.027 - z * 0.051) * 0.45;
+  const grassMix = smoothstep(2.0, 7.6, rawY + ripple * 0.65);
+
+  const hillT = smoothstep(7.6, 48, rawY);
+  let grassR = lerp(92, 56, hillT);
+  let grassG = lerp(178, 148, hillT);
+  let grassB = lerp(74, 62, hillT);
+
+  if (rawY >= 48) {
+    const ridgeT = smoothstep(48, 108, rawY);
+    grassR = lerp(56, 78, ridgeT);
+    grassG = lerp(148, 126, ridgeT);
+    grassB = lerp(62, 58, ridgeT);
+    if (rawY >= 108) {
+      const peakT = smoothstep(108, 145, rawY);
+      grassR = lerp(78, 96, peakT);
+      grassG = lerp(126, 92, peakT);
+      grassB = lerp(58, 84, peakT);
     }
-  } else if (rawY < 48) {
-    const t = smoothstep(6.4, 48, rawY);
-    r = lerp(92, 56, t);
-    g = lerp(178, 148, t);
-    b = lerp(74, 62, t);
-  } else if (rawY < 108) {
-    const t = smoothstep(48, 108, rawY);
-    r = lerp(56, 78, t);
-    g = lerp(148, 126, t);
-    b = lerp(62, 58, t);
-  } else {
-    r = 96; g = 92; b = 84;
   }
 
-  return rgbString(
-    r * (sky * 0.92 + sun * 1.18),
-    g * (sky * 0.98 + sun * 1.04),
-    b * (sky * 1.08 + sun * 0.82)
-  );
+  let r = lerp(sandR, grassR, grassMix);
+  let g = lerp(sandG, grassG, grassMix);
+  let b = lerp(sandB, grassB, grassMix);
+
+  if (vDist < VOLCANO.radius * 0.72 && rawY > 82) {
+    const vMix = smoothstep(82, 102, rawY) * (1 - smoothstep(VOLCANO.radius * 0.58, VOLCANO.radius * 0.72, vDist));
+    const vt = smoothstep(92, 222, rawY);
+    let vr = lerp(90, 66, vt);
+    let vg = lerp(82, 56, vt);
+    let vb = lerp(74, 54, vt);
+    if (vDist < VOLCANO.craterRadius * 1.18 && rawY > 195) {
+      vr += 38;
+      vg += 14;
+    }
+    r = lerp(r, vr, vMix);
+    g = lerp(g, vg, vMix);
+    b = lerp(b, vb, vMix);
+  }
+
+  return [
+    clampByte(r * (sky * 0.92 + sun * 1.18)),
+    clampByte(g * (sky * 0.98 + sun * 1.04)),
+    clampByte(b * (sky * 1.08 + sun * 0.82)),
+  ];
+}
+
+function computeBiomeColor(rawY, x, z, normal) {
+  const [r, g, b] = computeBiomeRgb(rawY, x, z, normal);
+  return rgbString(r, g, b);
 }
 
 function buildLagoonContours() {
@@ -213,34 +234,126 @@ export function createArchipelago() {
   }
 
   const patches = [];
-  const nearSummit = (cx, cz) => Math.abs(cx - VOLCANO.x) < 196 && Math.abs(cz - VOLCANO.z) < 196;
+  const SEA_CUTOFF = -0.32;
+  const BEACH_BLEND_MAX = 10.2;
+  const inSummitBox = (x, z) => x >= 28 && x < 420 && z >= 756 && z < 1148;
 
-  function addQuadGrid(gxMin, gxMax, gzMin, gzMax, cell, filterFn) {
-    for (let z = gzMin; z < gzMax; z += cell) {
-      for (let x = gxMin; x < gxMax; x += cell) {
-        const cx = x + cell * 0.5, cz = z + cell * 0.5;
-        if (filterFn && !filterFn(cx, cz)) continue;
-        const y00 = evaluateRawHeight(x, z);
-        const y10 = evaluateRawHeight(x + cell, z);
-        const y11 = evaluateRawHeight(x + cell, z + cell);
-        const y01 = evaluateRawHeight(x, z + cell);
-        if (Math.max(y00, y10, y11, y01) < 0.05) continue;
+  function cellBounds(x, z) {
+    const a = evaluateRawHeight(x, z);
+    const b = evaluateRawHeight(x + 28, z);
+    const c = evaluateRawHeight(x + 28, z + 28);
+    const d = evaluateRawHeight(x, z + 28);
+    return { a, b, c, d, min: Math.min(a, b, c, d), max: Math.max(a, b, c, d) };
+  }
 
-        const avgY = (y00 + y10 + y11 + y01) * 0.25;
-        const clampLand = (h) => Math.max(0.08, h);
-        patches.push({
-          v0: { x, y: clampLand(y00), z },
-          v1: { x: x + cell, y: clampLand(y10), z },
-          v2: { x: x + cell, y: clampLand(y11), z: z + cell },
-          v3: { x, y: clampLand(y01), z: z + cell },
-          color: computeBiomeColor(avgY, cx, cz, sampleNormal(cx, cz)),
-        });
+  function isFineCell(x, z) {
+    if (x < minX || x >= maxX || z < minZ || z >= maxZ) return false;
+    if (inSummitBox(x, z)) return true;
+    const bd = cellBounds(x, z);
+    return bd.max > SEA_CUTOFF && bd.min < BEACH_BLEND_MAX;
+  }
+
+  function makeShadedVert(vx, vz, rawY) {
+    const [r, g, b] = computeBiomeRgb(rawY, vx, vz, sampleNormal(vx, vz));
+    return { x: vx, y: Math.max(0.08, rawY), z: vz, r, g, b };
+  }
+
+  function emitCoastalTriangle(p0, p1, p2) {
+    if (Math.max(p0.h, p1.h, p2.h) <= SEA_CUTOFF) return;
+    const raw = [p0, p1, p2];
+    const clipped = [];
+    for (let i = 0; i < 3; i++) {
+      const curr = raw[i];
+      const prev = raw[(i + 2) % 3];
+      const currIn = curr.h >= SEA_CUTOFF;
+      const prevIn = prev.h >= SEA_CUTOFF;
+      if (currIn !== prevIn) {
+        const t = (SEA_CUTOFF - prev.h) / (curr.h - prev.h);
+        clipped.push({ x: lerp(prev.x, curr.x, t), z: lerp(prev.z, curr.z, t), h: SEA_CUTOFF });
       }
+      if (currIn) clipped.push(curr);
+    }
+    if (clipped.length < 3) return;
+    const sv = clipped.map((p) => makeShadedVert(p.x, p.z, p.h));
+    for (let t = 1; t < sv.length - 1; t++) {
+      const a = sv[0], b = sv[t], c = sv[t + 1];
+      const maxSpan = Math.max(
+        Math.max(a.r, b.r, c.r) - Math.min(a.r, b.r, c.r),
+        Math.max(a.g, b.g, c.g) - Math.min(a.g, b.g, c.g),
+        Math.max(a.b, b.b, c.b) - Math.min(a.b, b.b, c.b)
+      );
+      const avgColor = rgbString((a.r + b.r + c.r) / 3, (a.g + b.g + c.g) / 3, (a.b + b.b + c.b) / 3);
+      patches.push({ verts: [a, b, c], color: avgColor, shaded: maxSpan >= 6 });
     }
   }
 
-  addQuadGrid(minX, maxX, minZ, maxZ, 28, (cx, cz) => !nearSummit(cx, cz));
-  addQuadGrid(VOLCANO.x - 196, VOLCANO.x + 196, VOLCANO.z - 196, VOLCANO.z + 196, 14, nearSummit);
+  const clampLand = (h) => Math.max(0.08, h);
+  for (let z = minZ; z < maxZ; z += 28) {
+    for (let x = minX; x < maxX; x += 28) {
+      const bd = cellBounds(x, z);
+      if (!isFineCell(x, z)) {
+        if (bd.max <= SEA_CUTOFF) continue;
+        const cx = x + 14, cz = z + 14;
+        const avgY = (bd.a + bd.b + bd.c + bd.d) * 0.25;
+        patches.push({
+          verts: [
+            { x, y: clampLand(bd.a), z },
+            { x: x + 28, y: clampLand(bd.b), z },
+            { x: x + 28, y: clampLand(bd.c), z: z + 28 },
+            { x, y: clampLand(bd.d), z: z + 28 },
+          ],
+          color: computeBiomeColor(avgY, cx, cz, sampleNormal(cx, cz)),
+        });
+        continue;
+      }
+
+      const h = [
+        [bd.a, evaluateRawHeight(x + 14, z), bd.b],
+        [evaluateRawHeight(x, z + 14), evaluateRawHeight(x + 14, z + 14), evaluateRawHeight(x + 28, z + 14)],
+        [bd.d, evaluateRawHeight(x + 14, z + 28), bd.c],
+      ];
+      if (!isFineCell(x, z - 28) && z > minZ && cellBounds(x, z - 28).max > SEA_CUTOFF) h[0][1] = (bd.a + bd.b) * 0.5;
+      if (!isFineCell(x, z + 28) && z + 28 < maxZ && cellBounds(x, z + 28).max > SEA_CUTOFF) h[2][1] = (bd.d + bd.c) * 0.5;
+      if (!isFineCell(x - 28, z) && x > minX && cellBounds(x - 28, z).max > SEA_CUTOFF) h[1][0] = (bd.a + bd.d) * 0.5;
+      if (!isFineCell(x + 28, z) && x + 28 < maxX && cellBounds(x + 28, z).max > SEA_CUTOFF) h[1][2] = (bd.b + bd.c) * 0.5;
+
+      for (let sz = 0; sz < 2; sz++) {
+        for (let sx = 0; sx < 2; sx++) {
+          const x0 = x + sx * 14, z0 = z + sz * 14;
+          const h00 = h[sz][sx], h10 = h[sz][sx + 1], h11 = h[sz + 1][sx + 1], h01 = h[sz + 1][sx];
+          const sMax = Math.max(h00, h10, h11, h01);
+          const sMin = Math.min(h00, h10, h11, h01);
+          if (sMax <= SEA_CUTOFF) continue;
+
+          if (sMin >= BEACH_BLEND_MAX) {
+            const cx = x0 + 7, cz = z0 + 7;
+            const avgY = (h00 + h10 + h11 + h01) * 0.25;
+            patches.push({
+              verts: [
+                { x: x0, y: clampLand(h00), z: z0 },
+                { x: x0 + 14, y: clampLand(h10), z: z0 },
+                { x: x0 + 14, y: clampLand(h11), z: z0 + 14 },
+                { x: x0, y: clampLand(h01), z: z0 + 14 },
+              ],
+              color: computeBiomeColor(avgY, cx, cz, sampleNormal(cx, cz)),
+            });
+          } else {
+            const p00 = { x: x0, z: z0, h: h00 };
+            const p10 = { x: x0 + 14, z: z0, h: h10 };
+            const p11 = { x: x0 + 14, z: z0 + 14, h: h11 };
+            const p01 = { x: x0, z: z0 + 14, h: h01 };
+            if (Math.abs(h00 - h11) <= Math.abs(h10 - h01)) {
+              emitCoastalTriangle(p00, p10, p11);
+              emitCoastalTriangle(p00, p11, p01);
+            } else {
+              emitCoastalTriangle(p00, p10, p01);
+              emitCoastalTriangle(p10, p11, p01);
+            }
+          }
+        }
+      }
+    }
+  }
 
   const lagoonContours = buildLagoonContours();
 

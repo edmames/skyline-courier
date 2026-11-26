@@ -479,11 +479,11 @@ function applyDamage(plane, amount, reason, callbacks) {
 export function createChaseCamera(plane) {
   const cam = {
     mode: 'chase',
-    x: plane.x - Math.sin(plane.yaw) * 14.5,
-    y: plane.y + 3.5,
-    z: plane.z - Math.cos(plane.yaw) * 14.5,
+    x: plane.x - Math.sin(plane.yaw) * 17.0,
+    y: plane.y + 4.4,
+    z: plane.z - Math.cos(plane.yaw) * 17.0,
     yaw: plane.yaw,
-    pitch: plane.pitch * 0.5 - 0.05,
+    pitch: plane.pitch * 0.5 - 0.065,
     roll: plane.roll * 0.22,
     fov: (54 * Math.PI) / 180,
   };
@@ -503,19 +503,19 @@ export function updateChaseCamera(camera, plane, world, dt) {
     return;
   }
 
-  // Smooth lagging chase camera: aircraft large in frame, banking visibly when turning
+  // Smooth lagging chase camera pulled back & raised slightly so target rings/runway stay clear above the wings
   camera.fov = (54 * Math.PI) / 180;
   const yawDiff = wrapAngleSigned(plane.yaw - camera.yaw);
   camera.yaw = wrapAngleSigned(camera.yaw + yawDiff * (1 - Math.exp(-5.4 * dt)));
 
-  const targetCamPitch = clamp(plane.pitch * 0.62 - 0.075, -0.75, 0.68);
+  const targetCamPitch = clamp(plane.pitch * 0.62 - 0.068, -0.75, 0.68);
   camera.pitch = smoothApproach(camera.pitch, targetCamPitch, 5.2, dt);
 
   // Camera rolls only 22% of aircraft bank so the plane's banking silhouette is unmistakable
   camera.roll = smoothApproach(camera.roll, plane.roll * 0.22, 5.0, dt);
 
-  const followDist = 14.2;
-  const followHeight = 3.35;
+  const followDist = 16.8;
+  const followHeight = 4.35;
   const desiredX = plane.x - Math.sin(camera.yaw) * Math.cos(camera.pitch * 0.5) * followDist;
   const desiredZ = plane.z - Math.cos(camera.yaw) * Math.cos(camera.pitch * 0.5) * followDist;
   const desiredY = plane.y + followHeight - Math.sin(camera.pitch) * followDist * 0.52;
