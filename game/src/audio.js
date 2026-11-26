@@ -14,43 +14,26 @@ function createNoiseBuffer(ctx, durationSeconds = 2.0) {
 }
 
 export function createFlightAudio() {
-  let ctx = null;
-  let masterGain = null;
-  let noiseBuffer = null;
-  let engineOscPrimary = null;
-  let engineOscHarmonic = null;
-  let bladeLfo = null;
-  let bladeLfoGain = null;
-  let engineFilter = null;
-  let engineGain = null;
-  let windFilter = null;
-  let windGain = null;
-  let rollFilter = null;
-  let rollGain = null;
-  let muted = false;
-  let stallBeepTimer = 0;
-  let ready = false;
+  let ctx = null, masterGain = null, noiseBuffer = null;
+  let engineOscPrimary = null, engineOscHarmonic = null, bladeLfo = null, bladeLfoGain = null;
+  let engineFilter = null, engineGain = null, windFilter = null, windGain = null, rollFilter = null, rollGain = null;
+  let muted = false, stallBeepTimer = 0, ready = false;
 
   function unlock() {
     if (ready) {
-      if (ctx && ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
+      if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
       return;
     }
-
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return;
 
     try {
       ctx = new AudioCtx();
       noiseBuffer = createNoiseBuffer(ctx, 2.2);
-
       masterGain = ctx.createGain();
       masterGain.gain.value = muted ? 0 : 0.36;
       masterGain.connect(ctx.destination);
 
-      // Piston mail-plane engine: fundamental sawtooth + octave/fifth triangle + propeller pulse
       engineFilter = ctx.createBiquadFilter();
       engineFilter.type = 'lowpass';
       engineFilter.frequency.value = 220;
@@ -73,7 +56,6 @@ export function createFlightAudio() {
       bladeLfo = ctx.createOscillator();
       bladeLfo.type = 'sine';
       bladeLfo.frequency.value = 18;
-
       bladeLfoGain = ctx.createGain();
       bladeLfoGain.gain.value = 0.04;
 
@@ -84,71 +66,49 @@ export function createFlightAudio() {
       bladeLfo.connect(bladeLfoGain);
       bladeLfoGain.connect(engineGain.gain);
       engineGain.connect(masterGain);
-
       engineOscPrimary.start();
       engineOscHarmonic.start();
       bladeLfo.start();
 
-      // Slipstream wind rush
       const windSource = ctx.createBufferSource();
       windSource.buffer = noiseBuffer;
       windSource.loop = true;
-
       windFilter = ctx.createBiquadFilter();
       windFilter.type = 'bandpass';
       windFilter.frequency.value = 420;
       windFilter.Q.value = 0.9;
-
       windGain = ctx.createGain();
       windGain.gain.value = 0.001;
-
       windSource.connect(windFilter);
       windFilter.connect(windGain);
       windGain.connect(masterGain);
       windSource.start();
 
-      // Runway tire rolling rumble
       const rollSource = ctx.createBufferSource();
       rollSource.buffer = noiseBuffer;
       rollSource.loop = true;
-
       rollFilter = ctx.createBiquadFilter();
       rollFilter.type = 'lowpass';
       rollFilter.frequency.value = 135;
       rollFilter.Q.value = 1.4;
-
       rollGain = ctx.createGain();
       rollGain.gain.value = 0.0;
-
       rollSource.connect(rollFilter);
       rollFilter.connect(rollGain);
       rollGain.connect(masterGain);
       rollSource.start();
 
       ready = true;
-      if (ctx.state === 'suspended') {
-        ctx.resume().catch(() => {});
-      }
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     } catch {
       ready = false;
     }
   }
 
-  function updateFlightSound({
-    rpm = 0.5,
-    speed = 45,
-    rollRate = 0,
-    onGround = false,
-    stallWarning = false,
-    paused = false,
-    active = true,
-    dt = 0.016,
-  }) {
+  function updateFlightSound({ rpm = 0.5, speed = 45, rollRate = 0, onGround = false, stallWarning = false, paused = false, active = true, dt = 0.016 }) {
     if (!ready || !ctx) return;
     const now = ctx.currentTime;
-    const silent = muted || paused || !active;
-
-    if (silent) {
+    if (muted || paused || !active) {
       engineGain.gain.setTargetAtTime(0.0001, now, 0.06);
       windGain.gain.setTargetAtTime(0.0001, now, 0.06);
       rollGain.gain.setTargetAtTime(0.0001, now, 0.06);
@@ -167,11 +127,7 @@ export function createFlightAudio() {
     const speedRatio = Math.max(0, Math.min(1.4, speed / 62));
     const turnLoad = Math.min(0.4, Math.abs(rollRate) * 0.16);
     windFilter.frequency.setTargetAtTime(260 + speedRatio * 760, now, 0.08);
-    windGain.gain.setTargetAtTime(
-      Math.min(0.22, speedRatio * speedRatio * 0.11 + turnLoad * 0.08),
-      now,
-      0.08
-    );
+    windGain.gain.setTargetAtTime(Math.min(0.22, speedRatio * speedRatio * 0.11 + turnLoad * 0.08), now, 0.08);
 
     const groundRoll = onGround ? Math.max(0, Math.min(1, speed / 34)) : 0;
     rollFilter.frequency.setTargetAtTime(85 + groundRoll * 170, now, 0.05);
@@ -191,13 +147,10 @@ export function createFlightAudio() {
   function playTone(startFreq, endFreq, duration, type = 'sine', volume = 0.14, delay = 0) {
     if (!ready || !ctx || muted) return;
     const start = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
+    const osc = ctx.createOscillator(), gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(startFreq, start);
-    if (endFreq !== startFreq) {
-      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + duration);
-    }
+    if (endFreq !== startFreq) osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), start + duration);
     gain.gain.setValueAtTime(0.0001, start);
     gain.gain.linearRampToValueAtTime(volume, start + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
@@ -210,13 +163,11 @@ export function createFlightAudio() {
   function playNoiseBurst(filterFreq, duration, volume = 0.16, filterType = 'bandpass') {
     if (!ready || !ctx || !noiseBuffer || muted) return;
     const start = ctx.currentTime;
-    const src = ctx.createBufferSource();
+    const src = ctx.createBufferSource(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
     src.buffer = noiseBuffer;
-    const filter = ctx.createBiquadFilter();
     filter.type = filterType;
     filter.frequency.setValueAtTime(filterFreq, start);
     filter.Q.value = 1.2;
-    const gain = ctx.createGain();
     gain.gain.setValueAtTime(volume, start);
     gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
     src.connect(filter);
@@ -227,14 +178,11 @@ export function createFlightAudio() {
   }
 
   function playRingChime(ringNumber = 1, totalRings = 8) {
-    const semitoneLift = Math.min(12, (ringNumber - 1) * 1.5);
-    const root = 523.25 * Math.pow(2, semitoneLift / 12);
+    const root = 523.25 * Math.pow(2, Math.min(12, (ringNumber - 1) * 1.5) / 12);
     playTone(root, root, 0.28, 'triangle', 0.18, 0);
     playTone(root * 1.25, root * 1.25, 0.34, 'sine', 0.16, 0.055);
     playTone(root * 1.5, root * 1.5, 0.42, 'sine', 0.14, 0.11);
-    if (ringNumber >= totalRings) {
-      playTone(root * 2, root * 2, 0.55, 'triangle', 0.18, 0.18);
-    }
+    if (ringNumber >= totalRings) playTone(root * 2, root * 2, 0.55, 'triangle', 0.18, 0.18);
   }
 
   function playParcelDrop() {
@@ -248,7 +196,6 @@ export function createFlightAudio() {
       playTone(190, 75, 0.22, 'sine', 0.12, 0);
       return;
     }
-    // Soft parcel thump on island turf/sand
     playTone(135, 44, 0.2, 'sine', 0.24, 0);
     playNoiseBurst(240, 0.12, 0.12, 'lowpass');
     if (hitZone) {
@@ -274,28 +221,13 @@ export function createFlightAudio() {
     playTone(125, 34, 0.35, 'sawtooth', 0.22 * s, 0);
   }
 
-  function playRefuelTick() {
-    playTone(660, 880, 0.09, 'sine', 0.07, 0);
-  }
+  const playRefuelTick = () => playTone(660, 880, 0.09, 'sine', 0.07, 0);
 
   function toggleMute() {
     muted = !muted;
-    if (ready && ctx && masterGain) {
-      masterGain.gain.setTargetAtTime(muted ? 0 : 0.36, ctx.currentTime, 0.04);
-    }
+    if (ready && ctx && masterGain) masterGain.gain.setTargetAtTime(muted ? 0 : 0.36, ctx.currentTime, 0.04);
     return muted;
   }
 
-  return {
-    unlock,
-    updateFlightSound,
-    playRingChime,
-    playParcelDrop,
-    playParcelLand,
-    playTouchdown,
-    playImpact,
-    playRefuelTick,
-    toggleMute,
-    isMuted: () => muted,
-  };
+  return { unlock, updateFlightSound, playRingChime, playParcelDrop, playParcelLand, playTouchdown, playImpact, playRefuelTick, toggleMute, isMuted: () => muted };
 }

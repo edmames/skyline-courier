@@ -1,38 +1,30 @@
-// Boot, HiDPI canvas loop, state machine (menu/fly/paused/ended), and UI wiring.
+// Boot, HiDPI canvas loop, state machine (menu/fly/paused/ended), debrief card, and UI wiring.
 
 import { createInputController } from './input.js';
 import { createFlightAudio } from './audio.js';
 import { createArchipelago } from './terrain.js';
-import {
-  computeAircraftBasis,
-  createAircraftState,
-  createChaseCamera,
-  stepFlightPhysics,
-  updateChaseCamera,
-} from './flight-model.js';
+import { computeAircraftBasis, createAircraftState, createChaseCamera, stepFlightPhysics, updateChaseCamera } from './flight-model.js';
 import { renderWorldScene } from './render.js';
 import { renderFlightHud } from './hud.js';
-import {
-  MISSIONS,
-  createMissionState,
-  dropMailParcel,
-  recordRunwayTouchdown,
-  showMissionBanner,
-  spawnSurfaceEffect,
-  updateMission,
-} from './missions.js';
+import { MISSIONS, computeLandingStars, createMissionState, dropMailParcel, recordRunwayTouchdown, showMissionBanner, spawnSurfaceEffect, updateMission } from './missions.js';
 
 const canvas = document.getElementById('flight-canvas');
 const ctx = canvas.getContext('2d');
+const byId = (id) => document.getElementById(id);
 
-const menuPanel = document.getElementById('menu-panel');
-const pausePanel = document.getElementById('pause-panel');
-const resultPanel = document.getElementById('result-panel');
-const resultBadge = document.getElementById('result-badge');
-const resultTitle = document.getElementById('result-title');
-const resultReason = document.getElementById('result-reason');
-const scoreBreakdown = document.getElementById('score-breakdown');
-const missionButtonsWrap = document.getElementById('mission-buttons');
+const menuPanel = byId('menu-panel');
+const pausePanel = byId('pause-panel');
+const resultPanel = byId('result-panel');
+const debriefKicker = byId('debrief-kicker');
+const resultBadge = byId('result-badge');
+const resultTitle = byId('result-title');
+const resultReason = byId('result-reason');
+const resultStars = byId('result-stars');
+const gradeStamp = byId('grade-stamp');
+const gradeValue = byId('grade-value');
+const telemetryGrid = byId('telemetry-grid');
+const scoreBreakdown = byId('score-breakdown');
+const missionButtonsWrap = byId('mission-buttons');
 
 const world = createArchipelago();
 const input = createInputController(window);
@@ -74,18 +66,7 @@ function loadMissionPreview(index) {
   mission = createMissionState(selectedMissionIndex, world);
   const previewSpawn =
     selectedMissionIndex === 2
-      ? {
-          x: 0,
-          y: 44,
-          z: -985,
-          yaw: 0.04,
-          pitch: -0.04,
-          roll: 0.16,
-          speed: 44,
-          throttle: 0.56,
-          onGround: false,
-          fuel: 86,
-        }
+      ? { x: 0, y: 44, z: -985, yaw: 0.04, pitch: -0.04, roll: 0.16, speed: 44, throttle: 0.56, onGround: false, fuel: 86 }
       : mission.spawn;
   plane = createAircraftState(previewSpawn);
   camera = createChaseCamera(plane);
@@ -106,33 +87,64 @@ function startSortie(index = selectedMissionIndex) {
   syncPanels();
 }
 
+function renderStarIcons(count) {
+  const svgs = [];
+  for (let i = 0; i < 3; i++) {
+    const lit = i < count;
+    svgs.push(
+      `<svg class="star-svg ${lit ? 'lit' : ''}" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12,2.2 15.1,8.5 22,9.5 17,14.4 18.2,21.3 12,18 5.8,21.3 7,14.4 2,9.5 8.9,8.5" fill="${lit ? '#ffcf54' : 'rgba(255,255,255,0.08)'}" stroke="${lit ? '#fff6d6' : 'rgba(248,240,220,0.28)'}" stroke-width="1.4" stroke-linejoin="round"/></svg>`
+    );
+  }
+  return svgs.join('');
+}
+
 function openResultDebrief() {
   mode = 'ended';
   const success = mission.completed && !mission.failed;
+  const grade = mission.landingGrade || (success ? 'FIRM' : 'CRASH');
+  const stars = mission.stars || computeLandingStars(grade, success);
+  const stats = mission.landingStats || { sinkRate: 0, speedKts: plane.speed * 1.94384, centerlineOffset: null };
+
+  debriefKicker.textContent = `Sortie ${mission.id + 1} • ${mission.palette.name} Flight Debrief`;
   resultBadge.textContent = success ? 'Sortie Complete' : 'Sortie Ended';
   resultBadge.className = `result-badge ${success ? 'badge-success' : 'badge-crash'}`;
-  resultTitle.textContent = success
-    ? `${mission.title} — ${mission.landingGrade || 'COMPLETE'}`
-    : 'Aircraft Down';
-  resultReason.textContent = mission.endReason;
+  resultTitle.textContent = success ? `${mission.title} — Log Verified` : `${mission.title} — Aircraft Down`;
 
-  const objLabel =
-    mission.id === 0
-      ? `Rings Cleared (${mission.ringsCleared}/8)`
-      : mission.id === 1
-        ? `Mail Drops (${mission.zonesDelivered}/5)`
-        : `Traffic Pattern (${mission.ringsCleared}/4)`;
+  resultReason.textContent =
+    stars === 3
+      ? '3/3 Stars • Butter-smooth airmanship on RWY 36'
+      : stars === 2
+        ? '2/3 Stars • Solid arrival on Coral Haven RWY 36'
+        : stars === 1
+          ? '1/3 Stars • Heavy touchdown — inspect landing gear'
+          : mission.endReason || 'Hull integrity lost';
+  resultStars.innerHTML = renderStarIcons(stars);
 
-  scoreBreakdown.innerHTML = [
-    `<div class="score-row"><span>${objLabel}</span><span>+${mission.objectiveScore}</span></div>`,
-    `<div class="score-row"><span>Landing Grade (${mission.landingGrade || 'N/A'})</span><span>+${mission.landingScore}</span></div>`,
-    `<div class="score-row"><span>Fuel Reserve (${Math.round(plane.fuel)}%)</span><span>+${mission.fuelBonus}</span></div>`,
-    `<div class="score-row"><span>Hull Integrity (${Math.round(plane.hull)}%)</span><span>+${mission.hullBonus}</span></div>`,
-    `<div class="score-row total"><span>Total Sortie Score</span><span>${mission.score}</span></div>`,
+  const stampMod = grade === 'SMOOTH' ? '' : grade === 'FIRM' ? 'grade-firm' : grade === 'ROUGH' ? 'grade-rough' : 'grade-crash';
+  gradeStamp.className = `grade-stamp ${stampMod}`.trim();
+  gradeValue.textContent = grade;
+
+  const sinkVal = `${(stats.sinkRate ?? 0).toFixed(1)} m/s`;
+  const sinkFpm = `${Math.round((stats.sinkRate ?? 0) * 196.85)} fpm`;
+  const spdVal = `${Math.round(stats.speedKts ?? 0)} KT`;
+  const clVal = stats.centerlineOffset == null ? 'OFF RWY' : `${stats.centerlineOffset.toFixed(1)} m`;
+
+  telemetryGrid.innerHTML = [
+    `<div class="tele-card"><span class="tele-lbl">Sink Rate</span><span class="tele-val">${sinkVal}</span><span class="tele-sub">${sinkFpm}</span></div>`,
+    `<div class="tele-card"><span class="tele-lbl">Touchdown Spd</span><span class="tele-val">${spdVal}</span><span class="tele-sub">Safe 58–89 KT</span></div>`,
+    `<div class="tele-card"><span class="tele-lbl">Centerline</span><span class="tele-val">${clVal}</span><span class="tele-sub">RWY 36 Offset</span></div>`,
+    `<div class="tele-card highlight"><span class="tele-lbl">Score Earned</span><span class="tele-val">${mission.score.toLocaleString('en-US')}</span><span class="tele-sub">Total Points</span></div>`,
   ].join('');
 
-  const nextBtn = document.getElementById('next-sortie-btn');
-  nextBtn.textContent = success ? 'Next Sortie (Enter)' : 'Fly Again (Enter)';
+  const objLabel = mission.id === 0 ? `Rings (${mission.ringsCleared}/8)` : mission.id === 1 ? `Mail Drops (${mission.zonesDelivered}/5)` : `Pattern Gates (${mission.ringsCleared}/4)`;
+  scoreBreakdown.innerHTML = [
+    `<div class="score-row"><span>${objLabel}</span><strong>+${mission.objectiveScore}</strong></div>`,
+    `<div class="score-row"><span>Landing (${grade})</span><strong>+${mission.landingScore}</strong></div>`,
+    `<div class="score-row"><span>Fuel Bonus (${Math.round(plane.fuel)}%)</span><strong>+${mission.fuelBonus}</strong></div>`,
+    `<div class="score-row"><span>Hull Bonus (${Math.round(plane.hull)}%)</span><strong>+${mission.hullBonus}</strong></div>`,
+  ].join('');
+
+  byId('next-sortie-btn').textContent = success ? 'Next Sortie (Enter)' : 'Fly Again (Enter)';
   syncPanels();
 }
 
@@ -154,11 +166,8 @@ function handleActions() {
       camera.mode = camera.mode === 'chase' ? 'cockpit' : 'chase';
       updateChaseCamera(camera, plane, world, 0.25);
     } else if (action.type === 'selectMission') {
-      if (mode === 'menu') {
-        loadMissionPreview(action.value);
-      } else {
-        startSortie(action.value);
-      }
+      if (mode === 'menu') loadMissionPreview(action.value);
+      else startSortie(action.value);
     } else if (action.type === 'confirm') {
       if (mode === 'menu') {
         startSortie(selectedMissionIndex);
@@ -172,11 +181,8 @@ function handleActions() {
     } else if (action.type === 'restart') {
       startSortie(selectedMissionIndex);
     } else if (action.type === 'pause') {
-      if (mode === 'fly') {
-        mode = 'paused';
-        syncPanels();
-      } else if (mode === 'paused') {
-        mode = 'fly';
+      if (mode === 'fly' || mode === 'paused') {
+        mode = mode === 'fly' ? 'paused' : 'fly';
         syncPanels();
       }
     } else if (action.type === 'menu') {
@@ -189,15 +195,14 @@ function handleActions() {
     }
   }
 
-  // Allow immediate launch from dispatch menu if pilot pushes flight stick / throttle
   if (mode === 'menu' && input.anyFlightInput) {
     startSortie(selectedMissionIndex);
   }
 }
 
 function stepMenuBackdrop(dt) {
-  // Gentle banking showcase in chase view keeping the target ring/runway & volcano ahead
   plane.propAngle = (plane.propAngle + 42 * dt) % (Math.PI * 2);
+  plane.slipPhase = (plane.slipPhase + plane.speed * dt) % 10000;
   plane.roll = 0.26 * Math.sin(worldTime * 0.55) + 0.14;
   plane.pitch = 0.02 * Math.cos(worldTime * 0.7);
   plane.aileron = Math.cos(worldTime * 0.55) * 0.28;
@@ -284,13 +289,11 @@ function renderFrame() {
   });
 }
 
-// Wire DOM buttons
 missionButtonsWrap.addEventListener('click', (event) => {
   const btn = event.target.closest('.mission-btn');
   if (!btn) return;
-  const idx = Number(btn.dataset.mission);
   audio.unlock();
-  loadMissionPreview(idx);
+  loadMissionPreview(Number(btn.dataset.mission));
 });
 
 missionButtonsWrap.addEventListener('dblclick', (event) => {
@@ -299,27 +302,13 @@ missionButtonsWrap.addEventListener('dblclick', (event) => {
   startSortie(Number(btn.dataset.mission));
 });
 
-document.getElementById('start-sortie-btn').addEventListener('click', () => {
-  input.triggerAction('confirm');
-});
-document.getElementById('resume-btn').addEventListener('click', () => {
-  input.triggerAction('pause');
-});
-document.getElementById('pause-restart-btn').addEventListener('click', () => {
-  input.triggerAction('restart');
-});
-document.getElementById('pause-menu-btn').addEventListener('click', () => {
-  input.triggerAction('menu');
-});
-document.getElementById('next-sortie-btn').addEventListener('click', () => {
-  input.triggerAction('confirm');
-});
-document.getElementById('retry-sortie-btn').addEventListener('click', () => {
-  input.triggerAction('restart');
-});
-document.getElementById('result-menu-btn').addEventListener('click', () => {
-  input.triggerAction('menu');
-});
+document.getElementById('start-sortie-btn').addEventListener('click', () => input.triggerAction('confirm'));
+document.getElementById('resume-btn').addEventListener('click', () => input.triggerAction('pause'));
+document.getElementById('pause-restart-btn').addEventListener('click', () => input.triggerAction('restart'));
+document.getElementById('pause-menu-btn').addEventListener('click', () => input.triggerAction('menu'));
+document.getElementById('next-sortie-btn').addEventListener('click', () => input.triggerAction('confirm'));
+document.getElementById('retry-sortie-btn').addEventListener('click', () => input.triggerAction('restart'));
+document.getElementById('result-menu-btn').addEventListener('click', () => input.triggerAction('menu'));
 
 window.addEventListener('resize', () => {
   resizeCanvas();
@@ -336,6 +325,10 @@ window.skylineCourier = {
   openMenu: (idx = 0) => {
     mode = 'menu';
     loadMissionPreview(idx);
+    renderFrame();
+  },
+  openDebrief: () => {
+    openResultDebrief();
     renderFrame();
   },
   setPose: (overrides = {}) => {
@@ -367,7 +360,6 @@ window.skylineCourier = {
   },
 };
 
-// Boot
 resizeCanvas();
 loadMissionPreview(0);
 updateChaseCamera(camera, plane, world, 0.5);
