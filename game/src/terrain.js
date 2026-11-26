@@ -310,7 +310,7 @@ export function createArchipelago() {
   props.push({ type: 'lighthouse', x: 88, y: Math.max(4, sampleHeight(88, 22)), z: 22, height: 24 });
   props.push({ type: 'hangar', x: 46, y: RUNWAY.y, z: -640 });
   props.push({ type: 'tower', x: 48, y: RUNWAY.y, z: -592, height: 21 });
-  props.push({ type: 'windsock', x: -25, y: RUNWAY.y, z: -805 });
+  props.push({ type: 'windsock', x: 24, y: RUNWAY.y, z: -818 });
 
   const clouds = [];
   for (let i = 0; i < 32; i++) {

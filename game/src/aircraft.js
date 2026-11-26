@@ -322,32 +322,44 @@ export function drawMailPlaneChase(ctx, projection, plane, world, worldTime, pal
     }
   }
 
-  const navS = pl.navScale, glowA = Math.min(0.85, 0.45 * navS);
-  drawNavLight(ctx, projection, toWorld(plane, basis, -5.82, 1.02, 0.85), '#ff3b30', `rgba(255, 62, 48, ${glowA.toFixed(2)})`, 0.26 * navS);
-  drawNavLight(ctx, projection, toWorld(plane, basis, 5.82, 1.02, 0.85), '#30f274', `rgba(48, 246, 120, ${glowA.toFixed(2)})`, 0.26 * navS);
-  const strobePulse = 0.55 + 0.45 * Math.max(0, Math.sin(worldTime * 8.5));
-  drawNavLight(ctx, projection, toWorld(plane, basis, 0, 1.9, -4.18), '#fffaf0', `rgba(255, 248, 220, ${(0.32 * navS * strobePulse).toFixed(2)})`, (0.11 + strobePulse * 0.08) * navS);
+  const navS = pl.navScale, glowA = Math.min(0.88, 0.52 * navS);
+  drawNavLight(ctx, projection, toWorld(plane, basis, -5.82, 1.02, 0.85), '#ff3b30', `rgba(255, 62, 48, ${glowA.toFixed(2)})`, 0.14 * navS);
+  drawNavLight(ctx, projection, toWorld(plane, basis, 5.82, 1.02, 0.85), '#30f274', `rgba(48, 246, 120, ${glowA.toFixed(2)})`, 0.14 * navS);
+
+  // Brief aviation double-flash white strobe (off ~88% of cycle instead of a constant blob)
+  const strobePhase = ((worldTime % 1.35) + 1.35) % 1.35;
+  const strobeFlash = strobePhase < 0.065 || (strobePhase > 0.135 && strobePhase < 0.19);
+  if (strobeFlash) {
+    drawNavLight(ctx, projection, toWorld(plane, basis, 0, 1.9, -4.18), '#ffffff', 'rgba(255, 250, 232, 0.72)', 0.11 * navS);
+  }
   if (nightGlow > 0.35) {
-    const beaconPulse = 0.45 + 0.55 * Math.max(0, Math.cos(worldTime * 6.2));
-    drawNavLight(ctx, projection, toWorld(plane, basis, 0, 0.92, -0.85), '#ff4538', `rgba(255, 58, 44, ${(0.55 * beaconPulse).toFixed(2)})`, 0.2 * beaconPulse * navS);
+    const beaconPhase = (((worldTime + 0.68) % 1.35) + 1.35) % 1.35;
+    if (beaconPhase < 0.095) {
+      drawNavLight(ctx, projection, toWorld(plane, basis, 0, 0.92, -0.85), '#ff4538', 'rgba(255, 58, 44, 0.62)', 0.09 * navS);
+    }
   }
 }
 
 function drawNavLight(ctx, projection, worldPos, coreColor, glowColor, radiusMeters) {
   const p = projection.projectPoint(worldPos.x, worldPos.y, worldPos.z);
   if (!p) return;
-  const r = Math.max(2.2, p.scale * radiusMeters);
-  const grad = ctx.createRadialGradient(p.sx, p.sy, r * 0.1, p.sx, p.sy, r * 2.1);
+  const r = Math.max(1.6, p.scale * radiusMeters);
+  const outerR = r * 1.9;
+  const grad = ctx.createRadialGradient(p.sx, p.sy, r * 0.12, p.sx, p.sy, outerR);
   grad.addColorStop(0, coreColor);
-  grad.addColorStop(0.36, glowColor);
+  grad.addColorStop(0.38, glowColor);
   grad.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(p.sx, p.sy, r * 2.1, 0, Math.PI * 2);
+  ctx.arc(p.sx, p.sy, outerR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = coreColor;
+  ctx.beginPath();
+  ctx.arc(p.sx, p.sy, Math.max(1.5, r * 0.42), 0, Math.PI * 2);
   ctx.fill();
   ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.arc(p.sx, p.sy, Math.max(1.4, r * 0.32), 0, Math.PI * 2);
+  ctx.arc(p.sx, p.sy, Math.max(0.95, r * 0.2), 0, Math.PI * 2);
   ctx.fill();
 }
 

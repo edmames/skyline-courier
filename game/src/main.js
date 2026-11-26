@@ -23,6 +23,7 @@ const resultStars = byId('result-stars');
 const gradeStamp = byId('grade-stamp');
 const gradeValue = byId('grade-value');
 const telemetryGrid = byId('telemetry-grid');
+const crosswindLine = byId('crosswind-line');
 const scoreBreakdown = byId('score-breakdown');
 const missionButtonsWrap = byId('mission-buttons');
 
@@ -136,6 +137,16 @@ function openResultDebrief() {
     `<div class="tele-card highlight"><span class="tele-lbl">Score Earned</span><span class="tele-val">${mission.score.toLocaleString('en-US')}</span><span class="tele-sub">Total Points</span></div>`,
   ].join('');
 
+  const xw = mission.wind ? mission.wind.crosswindKts : 0;
+  if (crosswindLine) {
+    if (xw > 0) {
+      const driftStr = stats.driftKts != null ? `Touchdown Drift ${stats.driftKts.toFixed(1)} KT` : 'RWY 36 Final';
+      crosswindLine.innerHTML = `<span>Crosswind • ${xw} KT from ${mission.wind.fromDeg}° (W→E • ${driftStr})</span><strong>+${mission.crosswindBonus || 0}</strong>`;
+    } else {
+      crosswindLine.innerHTML = `<span>Crosswind • 0 KT (${mission.wind ? mission.wind.speedKts : 0} KT RWY 36 Headwind)</span><strong>Calm</strong>`;
+    }
+  }
+
   const objLabel = mission.id === 0 ? `Rings (${mission.ringsCleared}/8)` : mission.id === 1 ? `Mail Drops (${mission.zonesDelivered}/5)` : `Pattern Gates (${mission.ringsCleared}/4)`;
   scoreBreakdown.innerHTML = [
     `<div class="score-row"><span>${objLabel}</span><strong>+${mission.objectiveScore}</strong></div>`,
@@ -226,6 +237,7 @@ function stepSimulation(dt) {
 
   if (mode === 'fly') {
     stepFlightPhysics(plane, input, world, dt, {
+      wind: mission.wind,
       onTouchdown: (td) => recordRunwayTouchdown(mission, plane, td, audio),
       onImpact: (severity, reason) => {
         audio.playImpact(severity);
@@ -260,7 +272,7 @@ function stepSimulation(dt) {
       openResultDebrief();
     }
   } else if (mode === 'ended') {
-    stepFlightPhysics(plane, { pitch: 0, roll: 0, throttleDelta: -1, brake: true }, world, dt);
+    stepFlightPhysics(plane, { pitch: 0, roll: 0, throttleDelta: -1, brake: true }, world, dt, { wind: mission.wind });
     updateMission(mission, plane, world, null, dt);
     updateChaseCamera(camera, plane, world, dt);
     audio.updateFlightSound({ active: false, dt });
@@ -338,9 +350,10 @@ window.skylineCourier = {
       plane.onRunway = false;
     }
     const { forward } = computeAircraftBasis(plane);
-    if (overrides.vx === undefined) plane.vx = forward.x * plane.speed;
+    const w = !plane.onGround && mission && mission.wind ? mission.wind : { vx: 0, vz: 0 };
+    if (overrides.vx === undefined) plane.vx = forward.x * plane.speed + (w.vx || 0);
     if (overrides.vy === undefined) plane.vy = forward.y * plane.speed;
-    if (overrides.vz === undefined) plane.vz = forward.z * plane.speed;
+    if (overrides.vz === undefined) plane.vz = forward.z * plane.speed + (w.vz || 0);
     plane.verticalSpeed = plane.vy;
     if (overrides.snapCamera !== false) {
       camera = createChaseCamera(plane);

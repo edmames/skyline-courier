@@ -62,7 +62,7 @@ export const LIGHT_PALETTES = {
     terrainLight: { skyRgb: [0.5, 0.58, 0.86], sunRgb: [1.14, 0.66, 0.44], ambient: 0.34, sunStrength: 0.52 },
     cloudTint: { top: 'rgba(198,116,120,0.68)', base: 'rgba(38,38,68,0.74)' },
     streakRgb: [198, 224, 255], shadowRgb: [3, 7, 16],
-    planeLight: { ambient: 0.42, sunBoost: 0.48, warmTint: 0.56, cabinEmissive: 0.82, navScale: 1.82 },
+    planeLight: { ambient: 0.42, sunBoost: 0.48, warmTint: 0.56, cabinEmissive: 0.82, navScale: 1.32 },
     nightGlow: 1.0,
   },
 };
@@ -70,16 +70,19 @@ export const LIGHT_PALETTES = {
 export const MISSIONS = [
   {
     id: 0, code: 'RING RUN', title: 'Ring Run', palette: LIGHT_PALETTES.morning,
+    wind: { vx: 0, vz: -1.54, speedKts: 3, fromDeg: 360, crosswindKts: 0 },
     summary: 'Fly through 8 glowing rings in order across the islands, then land on RWY 36.',
     spawn: { x: -24, y: 102, z: -365, yaw: 0.24, pitch: 0.02, roll: 0.22, speed: 50, throttle: 0.68, onGround: false, fuel: 100 },
   },
   {
     id: 1, code: 'MAIL DROP', title: 'Mail Drop', palette: LIGHT_PALETTES.afternoon,
+    wind: { vx: 0, vz: -2.06, speedKts: 4, fromDeg: 360, crosswindKts: 0 },
     summary: 'Parachute mail sacks (Space) onto 5 island drop zones, then return to RWY 36.',
     spawn: { x: 18, y: 96, z: -300, yaw: 0.36, pitch: 0.01, roll: 0.16, speed: 47, throttle: 0.64, onGround: false, fuel: 100 },
   },
   {
     id: 2, code: 'PRECISION LANDING', title: 'Precision Landing', palette: LIGHT_PALETTES.dusk,
+    wind: { vx: 6.69, vz: -0.58, speedKts: 13, fromDeg: 275, crosswindKts: 13 },
     summary: 'Take off from RWY 36, fly the 4-gate lagoon circuit, and grease your touchdown.',
     spawn: { x: RUNWAY.x, y: RUNWAY.y + 1.9, z: RUNWAY.z - RUNWAY.length * 0.42, yaw: 0, pitch: 0.02, roll: 0, speed: 0, throttle: 0, onGround: true, fuel: 86 },
   },
@@ -118,25 +121,37 @@ function buildPatternCircuit() {
   ].map((g, index) => ({ ...g, index, cleared: false }));
 }
 
+const FRAGILE_ZONE_INDICES = new Set([0, 2, 4]);
+const FRAGILE_MAX_KTS = 88;
+const FRAGILE_MAX_FALL = 72;
+
 function buildDropZones() {
   return ISLANDS.filter((isl) => Boolean(isl.dropZone)).map((isl, index) => ({
-    index, islandName: isl.name, label: isl.dropZone.label,
+    index, parcelNum: index + 1, islandName: isl.name, label: isl.dropZone.label,
+    fragile: FRAGILE_ZONE_INDICES.has(index),
     x: isl.dropZone.x, z: isl.dropZone.z, radius: 38, bullseyeRadius: 16, delivered: false,
   }));
+}
+
+export function pushScorePopup(mission, text, tone = 'good') {
+  mission.popups.push({ text, tone, age: 0, duration: 2.3 });
+  if (mission.popups.length > 4) mission.popups.shift();
 }
 
 export function createMissionState(missionIndex, world) {
   const meta = MISSIONS[missionIndex] || MISSIONS[0];
   const state = {
     id: meta.id, code: meta.code, title: meta.title, palette: meta.palette, summary: meta.summary,
+    wind: { ...meta.wind },
     spawn: { ...meta.spawn },
     rings: meta.id === 0 ? buildRingRunCourse() : meta.id === 2 ? buildPatternCircuit() : [],
     activeRingIndex: 0, ringsCleared: 0,
+    elapsedTime: 0, lastRingClearTime: null, timeBonusTotal: 0,
     dropZones: meta.id === 1 ? buildDropZones() : [],
-    zonesDelivered: 0, parcelsRemaining: meta.id === 1 ? 8 : 0, maxParcels: 8,
-    parcels: [], effects: [],
+    zonesDelivered: 0, parcelsRemaining: meta.id === 1 ? 8 : 0, maxParcels: 8, fragileBonusTotal: 0,
+    parcels: [], effects: [], popups: [],
     awaitingLanding: false, tookOff: meta.id !== 2,
-    objectiveScore: 0, landingGrade: null, landingStats: null, landingScore: 0, stars: 0, fuelBonus: 0, hullBonus: 0, score: 0,
+    objectiveScore: 0, landingGrade: null, landingStats: null, landingScore: 0, crosswindBonus: 0, stars: 0, fuelBonus: 0, hullBonus: 0, score: 0,
     objectiveText: '', detailText: '', bannerText: '', bannerTone: 'info', bannerTimer: 0,
     arrowTarget: null, sightPoint: null, completed: false, failed: false, endReason: '',
   };
@@ -180,13 +195,42 @@ export function dropMailParcel(mission, plane, audio) {
     showMissionBanner(mission, 'Out of mail sacks! Touch down on RWY 36 to restock.', 'warn', 2.6);
     return false;
   }
+
+  const aimX = mission.sightPoint ? mission.sightPoint.x : plane.x;
+  const aimZ = mission.sightPoint ? mission.sightPoint.z : plane.z;
+  let targetZone = null, bestDist = Infinity;
+  for (const z of mission.dropZones) {
+    if (z.delivered) continue;
+    const d = Math.hypot(aimX - z.x, aimZ - z.z);
+    if (d < bestDist) { bestDist = d; targetZone = z; }
+  }
+
+  const fragile = Boolean(targetZone && targetZone.fragile);
+  const parcelNum = targetZone ? targetZone.parcelNum : 1;
+  const dropSpeedKts = plane.speed * 1.94384;
+  const estFall = mission.sightPoint ? Math.max(0, plane.y - mission.sightPoint.y) : 42;
+
   mission.parcelsRemaining -= 1;
   mission.parcels.push({
     x: plane.x, y: plane.y - 1.6, z: plane.z,
     vx: plane.vx * 0.78, vy: Math.min(0, plane.vy * 0.4) - 2.6, vz: plane.vz * 0.78,
     seed: Math.random() * 6.28,
+    fragile, parcelNum, dropY: plane.y, dropSpeedKts,
   });
-  showMissionBanner(mission, 'PARCEL AWAY — PARACHUTE DEPLOYED!', 'info', 1.7);
+
+  if (fragile) {
+    const rough = dropSpeedKts > FRAGILE_MAX_KTS || estFall > FRAGILE_MAX_FALL;
+    showMissionBanner(
+      mission,
+      rough
+        ? `⚠ FRAGILE #${parcelNum} DROPPED ${dropSpeedKts > FRAGILE_MAX_KTS ? 'TOO FAST' : 'TOO HIGH'} (${Math.round(dropSpeedKts)} KT • ${Math.round(estFall * 3.281)}ft)!`
+        : `FRAGILE #${parcelNum} AWAY — Gentle release (${Math.round(dropSpeedKts)} KT)!`,
+      rough ? 'warn' : 'info',
+      1.9
+    );
+  } else {
+    showMissionBanner(mission, 'PARCEL AWAY — PARACHUTE DEPLOYED!', 'info', 1.7);
+  }
   if (audio) audio.playParcelDrop();
   return true;
 }
@@ -213,7 +257,13 @@ export function recordRunwayTouchdown(mission, plane, touchdown, audio) {
 }
 
 export function updateMission(mission, plane, world, audio, dt) {
+  mission.elapsedTime += dt;
   if (mission.bannerTimer > 0) mission.bannerTimer = Math.max(0, mission.bannerTimer - dt);
+
+  for (let i = mission.popups.length - 1; i >= 0; i--) {
+    mission.popups[i].age += dt;
+    if (mission.popups[i].age >= mission.popups[i].duration) mission.popups.splice(i, 1);
+  }
 
   for (let i = mission.effects.length - 1; i >= 0; i--) {
     const fx = mission.effects[i];
@@ -229,6 +279,7 @@ export function updateMission(mission, plane, world, audio, dt) {
     if (!mission.landingStats) {
       mission.landingStats = {
         grade: 'CRASH', sinkRate: Math.max(0, -plane.vy), speedKts: plane.speed * 1.94384,
+        driftKts: Math.abs(plane.vx) * 1.94384,
         centerlineOffset: world.isOnRunway(plane.x, plane.z, 8) ? Math.abs(plane.x - RUNWAY.x) : null,
       };
     }
@@ -240,28 +291,56 @@ export function updateMission(mission, plane, world, audio, dt) {
 
   if (!plane.onGround && !mission.tookOff && plane.y > RUNWAY.y + 5.5) {
     mission.tookOff = true;
-    if (mission.id === 2) showMissionBanner(mission, 'Airborne! Follow the 4 circuit gates around the lagoon.', 'info', 2.8);
+    if (mission.id === 2) showMissionBanner(mission, 'Airborne! Watch 13 KT West crosswind around the 4-gate circuit.', 'info', 2.8);
   }
 
   if (mission.rings.length > 0 && mission.activeRingIndex < mission.rings.length) {
     const ring = mission.rings[mission.activeRingIndex];
     const dist = Math.hypot(plane.x - ring.x, plane.y - ring.y, plane.z - ring.z);
     if (dist <= ring.radius + 4.5) {
+      const prevRing = ring.index > 0 ? mission.rings[ring.index - 1] : null;
+      let timeBonus = 0, splitSec = 0;
+      if (mission.id === 0 && prevRing && mission.lastRingClearTime !== null) {
+        splitSec = Math.max(0.4, mission.elapsedTime - mission.lastRingClearTime);
+        const legDist = Math.hypot(ring.x - prevRing.x, ring.y - prevRing.y, ring.z - prevRing.z);
+        const parSec = legDist / 40 + 2.8;
+        if (splitSec < parSec) {
+          timeBonus = Math.min(80, Math.max(15, Math.round(((parSec - splitSec) * 12) / 5) * 5));
+        }
+      }
+      mission.lastRingClearTime = mission.elapsedTime;
+
       ring.cleared = true;
       mission.activeRingIndex += 1;
       mission.ringsCleared += 1;
 
       const centerBonus = dist < 10 ? 50 : 0;
-      const pts = (mission.id === 0 ? 150 : 100) + centerBonus;
+      const pts = (mission.id === 0 ? 150 : 100) + centerBonus + timeBonus;
+      mission.timeBonusTotal += timeBonus;
       mission.objectiveScore += pts;
       mission.score = mission.objectiveScore;
       if (audio) audio.playRingChime(mission.ringsCleared, mission.rings.length);
 
+      const bonusTag = timeBonus > 0 ? ` • +${timeBonus} TIME BONUS (${splitSec.toFixed(1)}s)` : centerBonus ? ' • +50 CENTER' : '';
+      pushScorePopup(mission, `+${pts}${bonusTag}`, 'good');
+
       if (mission.activeRingIndex >= mission.rings.length) {
         mission.awaitingLanding = true;
-        showMissionBanner(mission, mission.id === 0 ? 'ALL 8 RINGS CLEARED! Land on RWY 36 for Landing & Fuel Bonus!' : 'FINAL APPROACH STABILIZED! Touch down gently on RWY 36!', 'good', 3.8);
+        showMissionBanner(
+          mission,
+          mission.id === 0
+            ? `ALL 8 RINGS CLEARED! +${pts}${timeBonus ? ` (+${timeBonus} Time Bonus)` : ''} — Land on RWY 36!`
+            : 'FINAL APPROACH! Crab left into 13 KT crosswind & grease RWY 36!',
+          'good',
+          3.8
+        );
       } else {
-        showMissionBanner(mission, `${mission.id === 0 ? 'RING' : 'GATE'} ${mission.ringsCleared}/${mission.rings.length} +${pts}${centerBonus ? ' (CENTER!)' : ''}`, 'good', 2.0);
+        showMissionBanner(
+          mission,
+          `${mission.id === 0 ? 'RING' : 'GATE'} ${mission.ringsCleared}/${mission.rings.length} +${pts}${timeBonus ? ` (+${timeBonus} TIME BONUS ${splitSec.toFixed(1)}s!)` : ''}${centerBonus ? ' (CENTER!)' : ''}`,
+          'good',
+          2.2
+        );
       }
     }
   }
@@ -277,7 +356,7 @@ export function updateMission(mission, plane, world, audio, dt) {
       const rawY = world.sampleHeight(p.x, p.z);
       if (p.y <= Math.max(0, rawY)) {
         mission.parcels.splice(i, 1);
-        evaluateParcelLanding(mission, p.x, p.z, rawY, audio);
+        evaluateParcelLanding(mission, p, rawY, audio);
       }
     }
   } else {
@@ -288,12 +367,18 @@ export function updateMission(mission, plane, world, audio, dt) {
     const grade = mission.landingGrade || 'FIRM';
     mission.landingGrade = grade;
     if (!mission.landingStats) {
-      mission.landingStats = { grade, sinkRate: 1.1, speedKts: Math.max(58, plane.speed * 1.94384), centerlineOffset: Math.abs(plane.x - RUNWAY.x) };
+      mission.landingStats = {
+        grade, sinkRate: 1.1, speedKts: Math.max(58, plane.speed * 1.94384),
+        driftKts: Math.abs(plane.vx) * 1.94384, centerlineOffset: Math.abs(plane.x - RUNWAY.x),
+      };
     }
+    const xw = mission.wind ? mission.wind.crosswindKts : 0;
+    const drift = mission.landingStats.driftKts ?? 0;
+    mission.crosswindBonus = xw > 0 ? (grade === 'SMOOTH' ? Math.max(95, Math.round(155 - drift * 8)) : grade === 'FIRM' ? 95 : 45) : 0;
     mission.landingScore = LANDING_POINTS[grade] ?? 250;
     mission.fuelBonus = Math.round(plane.fuel * 3);
     mission.hullBonus = Math.round(plane.hull * 1.5);
-    mission.score = mission.objectiveScore + mission.landingScore + mission.fuelBonus + mission.hullBonus;
+    mission.score = mission.objectiveScore + mission.landingScore + mission.crosswindBonus + mission.fuelBonus + mission.hullBonus;
     mission.stars = computeLandingStars(grade, true);
     mission.completed = true;
     mission.endReason = `${grade} landing on Coral Haven RWY 36!`;
@@ -303,11 +388,24 @@ export function updateMission(mission, plane, world, audio, dt) {
   refreshMissionGuidance(mission, plane, world);
 }
 
-function evaluateParcelLanding(mission, px, pz, rawY, audio) {
+function evaluateParcelLanding(mission, parcel, rawY, audio) {
+  const px = parcel.x, pz = parcel.z;
+  const fallHeight = Math.max(0, (parcel.dropY ?? rawY + 40) - Math.max(0, rawY));
+  const tooFast = (parcel.dropSpeedKts ?? 72) > FRAGILE_MAX_KTS;
+  const tooHigh = fallHeight > FRAGILE_MAX_FALL;
+
   if (rawY <= 0.05) {
     spawnSurfaceEffect(mission, 'splash', px, 0.15, pz, 1.35);
     if (audio) audio.playParcelLand({ inWater: true });
-    showMissionBanner(mission, 'SPLASH! Parcel landed in the sea.', 'warn', 2.2);
+    if (parcel.fragile) {
+      mission.objectiveScore = Math.max(0, mission.objectiveScore - 60);
+      mission.fragileBonusTotal -= 60;
+      mission.score = mission.objectiveScore;
+      pushScorePopup(mission, '-60 FRAGILE LOST IN SEA', 'danger');
+      showMissionBanner(mission, 'SPLASH! Fragile parcel lost in the sea (-60 pts).', 'danger', 2.4);
+    } else {
+      showMissionBanner(mission, 'SPLASH! Parcel landed in the sea.', 'warn', 2.2);
+    }
     return;
   }
 
@@ -323,20 +421,52 @@ function evaluateParcelLanding(mission, px, pz, rawY, audio) {
     bestZone.delivered = true;
     mission.zonesDelivered += 1;
     const bullseye = bestDist <= bestZone.bullseyeRadius;
-    const pts = bullseye ? 250 : 175;
+    const isFragile = Boolean(bestZone.fragile || parcel.fragile);
+
+    if (isFragile && (tooFast || tooHigh)) {
+      const reason = tooFast && tooHigh ? 'TOO FAST & HIGH' : tooFast ? `${Math.round(parcel.dropSpeedKts)} KT TOO FAST` : `${Math.round(fallHeight * 3.281)}FT TOO HIGH`;
+      mission.objectiveScore = Math.max(0, mission.objectiveScore - 60);
+      mission.fragileBonusTotal -= 60;
+      mission.score = mission.objectiveScore;
+      pushScorePopup(mission, `-60 FRAGILE CRACKED (${reason})`, 'danger');
+      if (audio) audio.playImpact(0.32);
+      if (mission.zonesDelivered >= mission.dropZones.length) {
+        mission.awaitingLanding = true;
+        showMissionBanner(mission, `ALL 5 ISLANDS SERVED (Fragile #${bestZone.parcelNum} cracked -60)! Land on RWY 36!`, 'warn', 3.8);
+      } else {
+        showMissionBanner(mission, `FRAGILE #${bestZone.parcelNum} CRACKED (${reason}) — -60 PTS!`, 'danger', 2.7);
+      }
+      return;
+    }
+
+    const fragileBonus = isFragile ? 100 : 0;
+    const pts = (bullseye ? 250 : 175) + fragileBonus;
+    mission.fragileBonusTotal += fragileBonus;
     mission.objectiveScore += pts;
     mission.score = mission.objectiveScore;
-    if (audio) audio.playParcelLand({ hitZone: true, bullseye });
+    pushScorePopup(mission, `+${pts}${isFragile ? ' (+100 FRAGILE GENTLE!)' : bullseye ? ' BULLSEYE!' : ''}`, 'good');
+    if (audio) audio.playParcelLand({ hitZone: true, bullseye: bullseye || isFragile });
 
     if (mission.zonesDelivered >= mission.dropZones.length) {
       mission.awaitingLanding = true;
       showMissionBanner(mission, 'ALL 5 ISLANDS SERVED! Return & land on RWY 36!', 'good', 3.8);
+    } else if (isFragile) {
+      showMissionBanner(mission, `FRAGILE INTACT: ${bestZone.label} +${pts} (+100 Gentle Bonus)!`, 'good', 2.6);
     } else {
       showMissionBanner(mission, `${bullseye ? 'BULLSEYE' : 'DELIVERED'}: ${bestZone.label} (+${pts})!`, 'good', 2.5);
     }
   } else {
-    if (audio) audio.playParcelLand({ hitZone: false, inWater: false });
-    showMissionBanner(mission, `Parcel landed on beach/hill (${Number.isFinite(bestDist) ? `${Math.round(bestDist)}m from zone` : 'off target'}).`, 'warn', 2.2);
+    if (parcel.fragile && (tooFast || tooHigh)) {
+      mission.objectiveScore = Math.max(0, mission.objectiveScore - 60);
+      mission.fragileBonusTotal -= 60;
+      mission.score = mission.objectiveScore;
+      pushScorePopup(mission, '-60 FRAGILE SMASHED', 'danger');
+      if (audio) audio.playImpact(0.32);
+      showMissionBanner(mission, 'Fragile parcel smashed off-zone (-60 pts)! Drop ≤88 KT & low.', 'danger', 2.4);
+    } else {
+      if (audio) audio.playParcelLand({ hitZone: false, inWater: false });
+      showMissionBanner(mission, `Parcel landed on beach/hill (${Number.isFinite(bestDist) ? `${Math.round(bestDist)}m from zone` : 'off target'}).`, 'warn', 2.2);
+    }
   }
 }
 
@@ -348,9 +478,12 @@ function refreshMissionGuidance(mission, plane, world) {
     return;
   }
   if (mission.awaitingLanding) {
+    const xw = mission.wind ? mission.wind.crosswindKts : 0;
     mission.arrowTarget = { x: RUNWAY.x, y: RUNWAY.y + 12, z: RUNWAY.z - RUNWAY.length * 0.34, label: 'RWY 36' };
-    mission.objectiveText = 'Land Gently on Runway 36';
-    mission.detailText = 'Hold 58-82 KT & sink < 2.2 m/s (2 white / 2 red PAPI)';
+    mission.objectiveText = xw > 0 ? `Land Runway 36 (${xw} KT W Crosswind)` : 'Land Gently on Runway 36';
+    mission.detailText = xw > 0
+      ? `Crab left into ${mission.wind.fromDeg}°/${xw} KT wind • Hold 58–82 KT & sink < 2.2 m/s`
+      : 'Hold 58-82 KT & sink < 2.2 m/s (2 white / 2 red PAPI)';
     return;
   }
 
@@ -359,7 +492,7 @@ function refreshMissionGuidance(mission, plane, world) {
     if (ring) {
       mission.arrowTarget = { x: ring.x, y: ring.y, z: ring.z, label: `RING ${ring.index + 1}/8` };
       mission.objectiveText = `Ring ${ring.index + 1}/8: ${ring.label}`;
-      mission.detailText = `Cleared: ${mission.ringsCleared}/${mission.rings.length} • Land on RWY 36 anytime to refuel`;
+      mission.detailText = `Cleared: ${mission.ringsCleared}/8 • Fast split pays Time Bonus • RWY 36 refuels`;
     }
   } else if (mission.id === 1) {
     let nearest = null, nearestDist = Infinity;
@@ -369,21 +502,29 @@ function refreshMissionGuidance(mission, plane, world) {
       if (d < nearestDist) { nearestDist = d; nearest = z; }
     }
     if (nearest) {
-      mission.arrowTarget = { x: nearest.x, y: Math.max(2, world.sampleHeight(nearest.x, nearest.z)) + 10, z: nearest.z, label: nearest.label.toUpperCase() };
-      mission.objectiveText = `Drop Mail: ${nearest.label} (${mission.zonesDelivered}/5)`;
-      mission.detailText = `Sacks aboard: ${mission.parcelsRemaining}/${mission.maxParcels} • Press Space with pipper on target`;
+      const fragileLeft = mission.dropZones.filter((z) => !z.delivered && z.fragile).map((z) => `#${z.parcelNum}`).join(',');
+      mission.arrowTarget = {
+        x: nearest.x, y: Math.max(2, world.sampleHeight(nearest.x, nearest.z)) + 10, z: nearest.z,
+        label: `${nearest.fragile ? 'FRAGILE • ' : ''}${nearest.label.toUpperCase()}`,
+      };
+      mission.objectiveText = nearest.fragile
+        ? `Drop FRAGILE #${nearest.parcelNum}: ${nearest.label} (${mission.zonesDelivered}/5)`
+        : `Drop Parcel #${nearest.parcelNum}: ${nearest.label} (${fragileLeft ? `Fragile ${fragileLeft}` : `${mission.zonesDelivered}/5`})`;
+      mission.detailText = nearest.fragile
+        ? `Fragile (${fragileLeft}): ≤88 KT & <235ft drop (+100, rough -60) • Sacks ${mission.parcelsRemaining}/8`
+        : `Standard sack (Fragile: ${fragileLeft || 'done'}) • Sacks ${mission.parcelsRemaining}/8 • Space on pipper`;
     }
   } else if (mission.id === 2) {
     if (!mission.tookOff) {
       mission.arrowTarget = { x: 0, y: 42, z: -320, label: 'TAKEOFF RWY 36' };
       mission.objectiveText = 'Take Off Runway 36 (W + ↑)';
-      mission.detailText = 'Rotate smoothly above 55 KT toward Departure Gate 1';
+      mission.detailText = 'Rotate above 55 KT • Steady 13 KT crosswind from 275°';
     } else {
       const gate = mission.rings[mission.activeRingIndex];
       if (gate) {
         mission.arrowTarget = { x: gate.x, y: gate.y, z: gate.z, label: `GATE ${gate.index + 1}/4` };
         mission.objectiveText = `Gate ${gate.index + 1}/4: ${gate.label}`;
-        mission.detailText = 'Complete dusk lagoon circuit to line up on RWY 36 final';
+        mission.detailText = 'Dusk circuit • 13 KT West crosswind waiting on RWY 36 final';
       }
     }
   }

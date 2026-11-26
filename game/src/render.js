@@ -148,7 +148,7 @@ export function renderWorldScene(ctx, state) {
 
   const drawables = [];
   collectRunwayLightDrawables(ctx, drawables, projection, plane, world, palette, worldTime);
-  collectPropDrawables(ctx, drawables, projection, world, worldTime, palette);
+  collectPropDrawables(ctx, drawables, projection, world, mission, worldTime, palette);
   collectVolcanoSmoke(ctx, drawables, projection, worldTime, palette);
   collectCloudDrawables(ctx, drawables, projection, world, worldTime, palette);
   collectMissionDrawables(ctx, drawables, projection, mission, world, worldTime);
@@ -546,8 +546,9 @@ function collectRunwayLightDrawables(ctx, drawables, projection, plane, world, p
   }
 }
 
-function collectPropDrawables(ctx, drawables, projection, world, worldTime, palette) {
+function collectPropDrawables(ctx, drawables, projection, world, mission, worldTime, palette) {
   const nightGlow = palette.nightGlow, duskDim = nightGlow > 0.5;
+  const wind = (mission && mission.wind) || { vx: 0, vz: -1.5, speedKts: 3 };
 
   for (let i = 0; i < world.props.length; i++) {
     const prop = world.props[i];
@@ -616,15 +617,62 @@ function collectPropDrawables(ctx, drawables, projection, world, worldTime, pale
             drawPointGlow(ctx, top.sx, top.sy - w * 1.15, Math.max(4, w * 2.2), '#ff8a80', `rgba(255,52,42,${(0.65 * blink).toFixed(2)})`);
           }
         } else if (prop.type === 'windsock') {
-          const mast = projection.projectPoint(prop.x, prop.y + 7.5, prop.z);
-          const tail = projection.projectPoint(prop.x + 3.6 + Math.sin(worldTime * 5) * 0.6, prop.y + 7.1, prop.z + 1.2);
-          if (!mast || !tail) return;
-          ctx.strokeStyle = '#e5e0d4';
-          ctx.lineWidth = 1.6;
+          const mastH = 10.2;
+          const mast = projection.projectPoint(prop.x, prop.y + mastH, prop.z);
+          if (!mast) return;
+
+          // Segmented white airfield marker circle around windsock base
+          ctx.strokeStyle = duskDim ? 'rgba(232,226,210,0.78)' : 'rgba(248,242,228,0.88)';
+          ctx.lineWidth = Math.max(1.2, base.scale * 0.28);
+          for (let seg = 0; seg < 8; seg++) {
+            const a0 = (seg / 8) * Math.PI * 2 + 0.08, a1 = a0 + 0.52;
+            const c0 = projection.projectPoint(prop.x + Math.cos(a0) * 3.2, prop.y + 0.14, prop.z + Math.sin(a0) * 3.2);
+            const c1 = projection.projectPoint(prop.x + Math.cos(a1) * 3.2, prop.y + 0.14, prop.z + Math.sin(a1) * 3.2);
+            if (c0 && c1) strokeSeg(ctx, c0.sx, c0.sy, c1.sx, c1.sy);
+          }
+
+          if (nightGlow > 0.3) {
+            drawPointGlow(ctx, mast.sx, mast.sy - Math.max(2, mast.scale * 0.4), Math.max(7, mast.scale * 2.6), 'rgba(255,248,220,0.85)', 'rgba(255,206,120,0.34)');
+          }
+
+          ctx.strokeStyle = '#ece6d8';
+          ctx.lineWidth = Math.max(1.8, base.scale * 0.34);
           strokeSeg(ctx, base.sx, base.sy, mast.sx, mast.sy);
-          ctx.strokeStyle = '#ff6d2e';
-          ctx.lineWidth = Math.max(2, mast.scale * 0.75);
-          strokeSeg(ctx, mast.sx, mast.sy, tail.sx, tail.sy);
+
+          const wLen = Math.hypot(wind.vx, wind.vz) || 1;
+          const dirX = wind.vx / wLen, dirZ = wind.vz / wLen;
+          const lean = Math.min(1, (wind.speedKts || 0) / 14);
+          const sockLen = 6.8;
+          const reach = sockLen * (0.24 + 0.74 * lean);
+          const droop = sockLen * (0.64 - 0.54 * lean);
+          const flutter = Math.sin(worldTime * (4.2 + (wind.speedKts || 2) * 0.4)) * (0.14 + 0.22 * lean);
+
+          const rings = [];
+          for (let k = 0; k <= 5; k++) {
+            const t = k / 5;
+            const sway = Math.sin(t * 2.4 + worldTime * 6.5) * flutter * t;
+            const cx = prop.x + dirX * reach * t - dirZ * sway;
+            const cz = prop.z + dirZ * reach * t + dirX * sway;
+            const cy = prop.y + mastH - 0.35 - droop * Math.pow(t, 1.25);
+            const p = projection.projectPoint(cx, cy, cz);
+            if (!p) return;
+            rings.push({ sx: p.sx, sy: p.sy, halfW: Math.max(1.5, p.scale * (0.86 * (1 - t * 0.62))) });
+          }
+
+          const dxS = rings[5].sx - rings[0].sx, dyS = rings[5].sy - rings[0].sy;
+          const sLen = Math.hypot(dxS, dyS) || 1;
+          const nx = -dyS / sLen, ny = dxS / sLen;
+          for (let k = 0; k < 5; k++) {
+            const r0 = rings[k], r1 = rings[k + 1];
+            ctx.fillStyle = k % 2 === 0 ? '#ff5a1f' : '#fff9ee';
+            tracePoly(ctx, [
+              { sx: r0.sx + nx * r0.halfW, sy: r0.sy + ny * r0.halfW },
+              { sx: r1.sx + nx * r1.halfW, sy: r1.sy + ny * r1.halfW },
+              { sx: r1.sx - nx * r1.halfW, sy: r1.sy - ny * r1.halfW },
+              { sx: r0.sx - nx * r0.halfW, sy: r0.sy - ny * r0.halfW },
+            ]);
+            ctx.fill();
+          }
         }
       },
     });
@@ -856,8 +904,8 @@ function drawDropZone(ctx, projection, world, zone, groundY, worldTime) {
     return;
   }
 
-  drawTerrainRing(zone.radius * pulse, '#ffcf54', 3.4, 'rgba(232,72,52,0.26)');
-  drawTerrainRing(zone.radius * 0.52, '#fff8e2', 2.6, 'rgba(246,185,77,0.32)');
+  drawTerrainRing(zone.radius * pulse, zone.fragile ? '#ff9f43' : '#ffcf54', 3.4, zone.fragile ? 'rgba(246,136,42,0.28)' : 'rgba(232,72,52,0.26)');
+  drawTerrainRing(zone.radius * 0.52, zone.fragile ? '#8cf6ff' : '#fff8e2', 2.6, zone.fragile ? 'rgba(120,235,255,0.24)' : 'rgba(246,185,77,0.32)');
 
   const bBot = projection.projectPoint(zone.x, groundY, zone.z);
   const bTop = projection.projectPoint(zone.x, groundY + 62, zone.z);
@@ -900,9 +948,10 @@ function drawParachuteParcel(ctx, projection, parcel, worldTime) {
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = '#c88b4b';
+  ctx.fillStyle = parcel.fragile ? '#fff6dc' : '#c88b4b';
   ctx.fillRect(sack.sx - box, sack.sy - box, box * 2, box * 1.8);
-  ctx.strokeStyle = '#d83b2d';
+  ctx.strokeStyle = parcel.fragile ? '#ff4738' : '#d83b2d';
   ctx.lineWidth = Math.max(1.2, box * 0.35);
   strokeSeg(ctx, sack.sx - box, sack.sy - box * 0.1, sack.sx + box, sack.sy - box * 0.1);
+  if (parcel.fragile) strokeSeg(ctx, sack.sx, sack.sy - box, sack.sx, sack.sy + box * 0.8);
 }

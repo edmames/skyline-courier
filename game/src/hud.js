@@ -96,12 +96,17 @@ export function renderFlightHud(ctx, width, height, state) {
   }
 
   drawCompassTape(ctx, width, plane, mission);
+  drawWindReadout(ctx, width, plane, mission);
   if (mission && mission.arrowTarget && projection && mode !== 'ended') {
     drawGuideArrow(ctx, width, height, plane, mission.arrowTarget, projection);
+  }
+  if (mission && mission.id === 0 && projection && mode !== 'ended') {
+    drawNextRingPointer(ctx, width, height, camera, mission, projection);
   }
 
   drawObjectivePanel(ctx, width, mission);
   drawScorePanel(ctx, width, plane, mission, camera, audio, input);
+  drawScorePopups(ctx, width, mission);
   if (mode !== 'ended') drawFlightCallouts(ctx, width, height, plane, mission, mode);
 
   const scale = clamp(Math.min(width / 1280, height / 720), 0.76, 1.08);
@@ -293,6 +298,126 @@ function drawCompassTape(ctx, width, plane, mission) {
   crispText(ctx, 'HDG', sx, my, '#f6b94d', 2.4);
   ctx.font = `900 23.5px ${MONO}`;
   crispText(ctx, degStr, sx + lblW + 7, my, '#ffffff', 3.0);
+  ctx.restore();
+}
+
+function drawWindReadout(ctx, width, plane, mission) {
+  const wind = (mission && mission.wind) || { vx: 0, vz: -1.5, speedKts: 3, crosswindKts: 0 };
+  const xw = (wind.crosswindKts || 0) >= 8;
+  const w = 132, h = 34, y = 48;
+  const x = Math.min(width * 0.5 + 88, width - 262 - w);
+  if (x < width * 0.5 + 82) return;
+
+  ctx.save();
+  drawBackingPlate(ctx, x, y, w, h, 7, xw ? 'rgba(255, 196, 84, 0.88)' : 'rgba(248, 240, 220, 0.45)');
+
+  const ax = x + 20, ay = y + h * 0.5;
+  const relAng = Math.atan2(wind.vx || 0, wind.vz || -1) - plane.yaw;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(relAng);
+  ctx.strokeStyle = xw ? '#ffcf54' : '#86e5ff';
+  ctx.fillStyle = xw ? '#ffcf54' : '#86e5ff';
+  ctx.lineWidth = 2.2;
+  strokeLine(ctx, 0, 8, 0, -6);
+  ctx.beginPath();
+  ctx.moveTo(0, -9.5);
+  ctx.lineTo(5, -2);
+  ctx.lineTo(-5, -2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = `900 10px ${SANS}`;
+  crispText(ctx, xw ? 'XWND' : 'WIND', x + 35, y + 11, xw ? '#ffcf54' : 'rgba(248,240,220,0.78)', 2.0);
+  ctx.font = `900 15.5px ${MONO}`;
+  crispText(ctx, `${Math.round(wind.speedKts || 0)} KT`, x + 35, y + 24.5, xw ? '#ffe89c' : '#ffffff', 2.4);
+  ctx.restore();
+}
+
+function drawNextRingPointer(ctx, width, height, camera, mission, projection) {
+  const ring = mission.rings && mission.rings[mission.activeRingIndex];
+  if (!ring || ring.cleared) return;
+
+  const dx = ring.x - camera.x, dy = ring.y - camera.y, dz = ring.z - camera.z;
+  const cx = dx * projection.camRight.x + dy * projection.camRight.y + dz * projection.camRight.z;
+  const cy = dx * projection.camUp.x + dy * projection.camUp.y + dz * projection.camUp.z;
+  const cz = dx * projection.camForward.x + dy * projection.camForward.y + dz * projection.camForward.z;
+
+  const scx = width * 0.5, scy = height * 0.5;
+  let ox, oy, normOff;
+  if (cz > 0.5) {
+    ox = (cx / cz) * projection.focal;
+    oy = -(cy / cz) * projection.focal;
+    normOff = Math.hypot(ox / scx, oy / scy);
+  } else {
+    ox = (cx === 0 ? 0.1 : cx) * width;
+    oy = -cy * height;
+    normOff = 2.0;
+  }
+
+  if (normOff <= 0.42) return;
+  const alpha = clamp((normOff - 0.42) / 0.28, 0, 1) * 0.8;
+  const dirLen = Math.hypot(ox, oy) || 1;
+  const ux = ox / dirLen, uy = oy / dirLen;
+
+  const minX = 34, maxX = width - 34, minY = 108, maxY = height - (camera.mode === 'cockpit' ? 232 : 154);
+  const tx = ux > 1e-4 ? (maxX - scx) / ux : ux < -1e-4 ? (minX - scx) / ux : Infinity;
+  const ty = uy > 1e-4 ? (maxY - scy) / uy : uy < -1e-4 ? (minY - scy) / uy : Infinity;
+  let t = Math.max(40, Math.min(tx, ty));
+  if (cz > 0.5) {
+    const ringScreenR = (ring.radius * projection.focal) / cz;
+    t = Math.min(t, Math.max(72, dirLen - ringScreenR - 14));
+  }
+
+  const px = scx + ux * t, py = scy + uy * t;
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(Math.atan2(uy, ux));
+  ctx.fillStyle = `rgba(255, 214, 92, ${alpha.toFixed(3)})`;
+  ctx.strokeStyle = `rgba(6, 13, 22, ${(alpha * 0.95).toFixed(3)})`;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(9, 0);
+  ctx.lineTo(-6, -6.5);
+  ctx.lineTo(-3, 0);
+  ctx.lineTo(-6, 6.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.save();
+  ctx.font = `800 10.5px ${MONO}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  crispText(ctx, `R${ring.index + 1}`, px - ux * 17, py - uy * 17, `rgba(255, 236, 168, ${alpha.toFixed(3)})`, 2.0);
+  ctx.restore();
+}
+
+function drawScorePopups(ctx, width, mission) {
+  if (!mission || !mission.popups || mission.popups.length === 0) return;
+  ctx.save();
+  ctx.font = `800 12px ${MONO}`;
+  ctx.textAlign = 'right';
+  ctx.textBaseline = 'middle';
+  for (let i = 0; i < mission.popups.length; i++) {
+    const p = mission.popups[i];
+    const t = p.age / p.duration;
+    const alpha = Math.min(1, (1 - t) * 1.6);
+    const py = 112 + i * 24 - t * 12;
+    const pw = Math.ceil(ctx.measureText(p.text).width) + 18;
+    const px = width - 14;
+    roundRect(ctx, px - pw, py - 10, pw, 21, 6);
+    ctx.fillStyle = p.tone === 'danger' ? `rgba(136, 26, 22, ${(0.9 * alpha).toFixed(3)})` : `rgba(10, 48, 34, ${(0.9 * alpha).toFixed(3)})`;
+    ctx.fill();
+    ctx.strokeStyle = p.tone === 'danger' ? `rgba(255, 132, 118, ${(0.8 * alpha).toFixed(3)})` : `rgba(124, 248, 182, ${(0.8 * alpha).toFixed(3)})`;
+    ctx.lineWidth = 1.3;
+    ctx.stroke();
+    crispText(ctx, p.text, px - 9, py + 0.5, p.tone === 'danger' ? `rgba(255,204,196,${alpha.toFixed(3)})` : `rgba(176,255,208,${alpha.toFixed(3)})`, 2.0);
+  }
   ctx.restore();
 }
 

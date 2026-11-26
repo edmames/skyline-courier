@@ -122,7 +122,9 @@ function stepGroundRoll(plane, input, world, dt, callbacks) {
   const targetPitch = canRotate && input.pitch > 0.05 ? input.pitch * 0.26 : plane.throttle > 0.55 && plane.speed > 39 ? 0.09 : 0.02;
   plane.pitch = smoothApproach(plane.pitch, targetPitch, 5.5, dt);
 
-  plane.vx = Math.sin(plane.yaw) * plane.speed;
+  const wind = callbacks.wind || { vx: 0, vz: 0 };
+  const groundRollDrift = plane.speed > 10 ? (wind.vx || 0) * clamp((plane.speed - 10) / 42, 0, 0.1) : 0;
+  plane.vx = Math.sin(plane.yaw) * plane.speed + groundRollDrift;
   plane.vz = Math.cos(plane.yaw) * plane.speed;
   plane.vy = 0;
   plane.verticalSpeed = 0;
@@ -195,10 +197,15 @@ function stepAirborne(plane, input, world, dt, callbacks) {
   const liftSupport = 1 - plane.stallFactor * 0.85;
   const bankSink = (1 - Math.cos(plane.roll)) * 2.1;
   const stallSink = plane.stallFactor * 8.6;
+  const wind = callbacks.wind || { vx: 0, vz: 0 };
+  const groundRef = Math.max(0, world.sampleHeight(plane.x, plane.z));
+  const windShear = clamp(0.54 + Math.max(0, plane.y - groundRef - GEAR_HEIGHT) / 20, 0.54, 1.0);
+  const targetVx = forward.x * plane.speed + (wind.vx || 0) * windShear;
+  const targetVz = forward.z * plane.speed + (wind.vz || 0) * windShear;
 
-  plane.vx = smoothApproach(plane.vx, forward.x * plane.speed, 5.2, dt);
+  plane.vx = smoothApproach(plane.vx, targetVx, 5.2, dt);
   plane.vy = smoothApproach(plane.vy, forward.y * plane.speed * liftSupport - bankSink - stallSink, 4.6, dt);
-  plane.vz = smoothApproach(plane.vz, forward.z * plane.speed, 5.2, dt);
+  plane.vz = smoothApproach(plane.vz, targetVz, 5.2, dt);
   plane.verticalSpeed = plane.vy;
   plane.gLoad = clamp(1 / Math.max(0.45, Math.cos(plane.roll)) + plane.pitchRate * 0.6, 0.4, 3.2);
 
@@ -233,6 +240,7 @@ function handleRunwayTouchdown(plane, callbacks) {
   const bankDeg = Math.abs((plane.roll * 180) / Math.PI);
   const pitchDeg = (plane.pitch * 180) / Math.PI;
   const centerlineOffset = Math.abs(plane.x - RUNWAY.x);
+  const driftKts = Math.abs(plane.vx) * KNOTS_PER_MPS;
 
   let grade = 'SMOOTH';
   if (sinkRate >= 7.2 || bankDeg >= 35 || pitchDeg < -22) grade = 'CRASH';
@@ -246,7 +254,7 @@ function handleRunwayTouchdown(plane, callbacks) {
 
   if (grade === 'CRASH') {
     applyDamage(plane, 100, 'Hard crash landing on the runway', callbacks);
-    if (callbacks.onTouchdown) callbacks.onTouchdown({ grade, sinkRate, speedKts, bankDeg, centerlineOffset });
+    if (callbacks.onTouchdown) callbacks.onTouchdown({ grade, sinkRate, speedKts, bankDeg, centerlineOffset, driftKts });
     return;
   }
 
@@ -264,7 +272,7 @@ function handleRunwayTouchdown(plane, callbacks) {
   plane.roll *= 0.35;
   plane.pitch = clamp(plane.pitch, -0.02, 0.12);
 
-  if (callbacks.onTouchdown) callbacks.onTouchdown({ grade, sinkRate, speedKts, bankDeg, centerlineOffset });
+  if (callbacks.onTouchdown) callbacks.onTouchdown({ grade, sinkRate, speedKts, bankDeg, centerlineOffset, driftKts });
 }
 
 function handleTerrainContact(plane, world, groundY, callbacks) {
