@@ -129,7 +129,7 @@ export function collectAircraftShadow(ctx, drawables, projection, plane, world, 
 
   // Camera-forward overhead sun slant keeps shadow visible below aircraft on approach without yaw whip, meeting tires at AGL=0
   const cfLen = Math.hypot(projection.camForward.x, projection.camForward.z) || 1;
-  const slant = Math.min(38, agl * 1.48);
+  const slant = Math.min(22, agl * 0.88);
   const sxCenter = plane.x + (projection.camForward.x / cfLen) * slant;
   const szCenter = plane.z + (projection.camForward.z / cfLen) * slant;
   const onRwy = world.isOnRunway(sxCenter, szCenter, 2.5);
@@ -139,8 +139,9 @@ export function collectAircraftShadow(ctx, drawables, projection, plane, world, 
   const centerProj = projection.projectPoint(sxCenter, surfY, szCenter);
   if (!centerProj || centerProj.cz > 400) return;
 
-  const heightFade = Math.pow(Math.max(0, 1 - agl / 135), 1.3);
-  const baseAlpha = (0.18 + 0.46 * heightFade) * (rawS <= 0.05 && !onRwy ? 0.72 : 1.0);
+  const heightFade = Math.pow(Math.max(0, 1 - agl / 110), 1.65);
+  const duskSoft = palette && palette.nightGlow > 0.4 ? 0.44 : 0.72;
+  const baseAlpha = (0.05 + 0.24 * heightFade) * duskSoft * (rawS <= 0.05 && !onRwy ? 0.65 : 1.0);
   const [sr, sg, sb] = (palette && palette.shadowRgb) || [8, 22, 30];
   const bankCos = Math.max(0.38, Math.cos(plane.roll));
 
@@ -154,13 +155,13 @@ export function collectAircraftShadow(ctx, drawables, projection, plane, world, 
     cz: centerProj.cz - 0.65,
     draw: () => {
       ctx.save();
-      const penR = Math.max(9, centerProj.scale * (6.6 + agl * 0.08));
+      const penR = Math.max(8, centerProj.scale * (6.2 + agl * 0.07));
       ctx.save();
       ctx.translate(centerProj.sx, centerProj.sy);
-      ctx.scale(1.28, 0.52);
-      const penGrad = ctx.createRadialGradient(0, 0, penR * 0.12, 0, 0, penR);
-      penGrad.addColorStop(0, `rgba(${sr}, ${sg}, ${sb}, ${(baseAlpha * 0.48).toFixed(3)})`);
-      penGrad.addColorStop(0.55, `rgba(${sr}, ${sg}, ${sb}, ${(baseAlpha * 0.24).toFixed(3)})`);
+      ctx.scale(1.26, 0.5);
+      const penGrad = ctx.createRadialGradient(0, 0, penR * 0.14, 0, 0, penR);
+      penGrad.addColorStop(0, `rgba(${sr}, ${sg}, ${sb}, ${(baseAlpha * 0.36).toFixed(3)})`);
+      penGrad.addColorStop(0.55, `rgba(${sr}, ${sg}, ${sb}, ${(baseAlpha * 0.18).toFixed(3)})`);
       penGrad.addColorStop(1, `rgba(${sr}, ${sg}, ${sb}, 0)`);
       ctx.fillStyle = penGrad;
       ctx.beginPath();
@@ -169,8 +170,8 @@ export function collectAircraftShadow(ctx, drawables, projection, plane, world, 
       ctx.restore();
 
       for (const layer of [
-        { scale: 1.24 + agl * 0.006, alpha: baseAlpha * 0.36 },
-        { scale: 0.98 + agl * 0.002, alpha: baseAlpha * 0.66 },
+        { scale: 1.14 + agl * 0.004, alpha: baseAlpha * 0.28 },
+        { scale: 0.95 + agl * 0.0015, alpha: baseAlpha * 0.48 },
       ]) {
         ctx.fillStyle = `rgba(${sr}, ${sg}, ${sb}, ${layer.alpha.toFixed(3)})`;
         ctx.beginPath();

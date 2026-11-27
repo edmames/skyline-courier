@@ -66,8 +66,18 @@ function crispText(ctx, text, x, y, fill, sw = 2.6, maxW) {
 }
 
 export function renderFlightHud(ctx, width, height, state) {
-  const { plane, mission, projection, camera, audio, input, mode } = state;
+  const { plane, mission, projection, camera, mode } = state;
   ctx.save();
+
+  if (mode === 'progression' || mode === 'ended') {
+    const shade = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.28, width * 0.5, height * 0.5, Math.max(width, height) * 0.78);
+    shade.addColorStop(0, 'rgba(4, 10, 18, 0.12)');
+    shade.addColorStop(1, 'rgba(4, 10, 18, 0.52)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+    return;
+  }
 
   if (plane.damageFlash > 0.02) {
     const vig = ctx.createRadialGradient(width * 0.5, height * 0.5, Math.min(width, height) * 0.25, width * 0.5, height * 0.5, Math.max(width, height) * 0.72);
@@ -96,18 +106,17 @@ export function renderFlightHud(ctx, width, height, state) {
   }
 
   drawCompassTape(ctx, width, plane, mission);
-  drawWindReadout(ctx, width, plane, mission);
-  if (mission && mission.arrowTarget && projection && mode !== 'ended') {
+  if (mission && mission.arrowTarget && projection) {
     drawGuideArrow(ctx, width, height, plane, mission.arrowTarget, projection);
   }
-  if (mission && mission.id === 0 && projection && mode !== 'ended') {
+  if (mission && mission.id === 0 && projection) {
     drawNextRingPointer(ctx, width, height, camera, mission, projection);
   }
 
-  drawObjectivePanel(ctx, width, mission);
-  drawScorePanel(ctx, width, plane, mission, camera, audio, input);
+  drawObjectivePanel(ctx, width, mission, plane);
+  drawScorePanel(ctx, width, plane, mission);
   drawScorePopups(ctx, width, mission);
-  if (mode !== 'ended') drawFlightCallouts(ctx, width, height, plane, mission, mode);
+  drawFlightCallouts(ctx, width, height, plane, mission, mode);
 
   const scale = clamp(Math.min(width / 1280, height / 720), 0.76, 1.08);
   const speedKts = Math.max(0, Math.round(plane.speed * KNOTS_PER_MPS));
@@ -124,10 +133,6 @@ export function renderFlightHud(ctx, width, height, state) {
 
     drawAirspeedGauge(ctx, airX, botY, dialR, plane.speed * KNOTS_PER_MPS, backlit);
     drawAltimeterGauge(ctx, altX, botY, dialR, plane.y * FEET_PER_METER, plane.y, backlit);
-
-    const plateY = botY - dialR - Math.round(46 * scale), plateH = Math.round(37 * scale);
-    drawDigitalPlate(ctx, airX, plateY, Math.round(124 * scale), plateH, String(speedKts), 'KT', '#8cfac0', 'rgba(116,244,178,0.82)', scale);
-    drawDigitalPlate(ctx, altX, plateY, Math.round(130 * scale), plateH, String(altFeet), 'FT', '#ffe494', 'rgba(246,185,77,0.85)', scale);
 
     const sysX = width - padX - dialR, horX = sysX - dialR * 2 - Math.round(16 * scale);
     drawArtificialHorizon(ctx, horX, botY, dialR, plane.pitch, plane.roll, backlit);
@@ -146,17 +151,6 @@ function renderCockpitCluster(ctx, width, height, plane, speedKts, altFeet, scal
   drawArtificialHorizon(ctx, xHor, dialY, dialR, plane.pitch, plane.roll, true);
   drawAltimeterGauge(ctx, xAlt, dialY, dialR, plane.y * FEET_PER_METER, plane.y, true);
   drawFuelAndHullCluster(ctx, xSys, dialY, dialR, plane, true);
-
-  const plateH = Math.round(34 * scale), plateY = dialY - dialR - plateH - Math.round(11 * scale);
-  drawDigitalPlate(ctx, xAir, plateY, Math.round(124 * scale), plateH, String(speedKts), 'KT', '#8cfac0', 'rgba(116,244,178,0.86)', scale * 0.94);
-
-  const bankDeg = Math.round((plane.roll * 180) / Math.PI);
-  const attStr = Math.abs(bankDeg) < 2 ? 'LVL' : `${bankDeg > 0 ? 'R' : 'L'}${Math.abs(bankDeg)}°`;
-  drawDigitalPlate(ctx, xHor, plateY, Math.round(122 * scale), plateH, attStr, 'BNK', '#86e5ff', 'rgba(134,229,255,0.78)', scale * 0.88);
-  drawDigitalPlate(ctx, xAlt, plateY, Math.round(128 * scale), plateH, String(altFeet), 'FT', '#ffe494', 'rgba(246,185,77,0.88)', scale * 0.94);
-
-  const vsiFpm = Math.round((plane.verticalSpeed * FEET_PER_METER * 60) / 10) * 10;
-  drawDigitalPlate(ctx, xSys, plateY, Math.round(132 * scale), plateH, `${vsiFpm >= 0 ? '+' : ''}${clamp(vsiFpm, -3900, 3900)}`, 'FPM', '#ffd280', 'rgba(255,204,112,0.78)', scale * 0.84);
 
   const annW = Math.round(136 * scale), annH = Math.round(112 * scale);
   const annX = Math.max(Math.round(28 * scale), xAir - dialR - annW - Math.round(26 * scale)), annY = dialY - Math.round(annH * 0.52);
@@ -213,128 +207,77 @@ function renderCockpitCluster(ctx, width, height, plane, speedKts, altFeet, scal
   ctx.fillText('W / S', tx, annY + Math.round(95 * scale));
 }
 
-function drawDigitalPlate(ctx, cx, y, w, h, numStr, unitStr, numColor, borderColor, scale) {
-  drawBackingPlate(ctx, Math.round(cx - w * 0.5), y, w, h, 7, borderColor);
-  const numPx = Math.max(17, Math.round(26 * scale)), unitPx = Math.max(11, Math.round(13.5 * scale));
-  ctx.save();
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.font = `900 ${numPx}px ${MONO}`;
-  const numW = ctx.measureText(numStr).width;
-  ctx.font = `900 ${unitPx}px ${MONO}`;
-  const unitW = ctx.measureText(unitStr).width;
-  const gap = Math.round(5 * scale), sx = cx - (numW + gap + unitW) * 0.5, my = y + h * 0.53;
-  ctx.font = `900 ${numPx}px ${MONO}`;
-  crispText(ctx, numStr, sx, my, numColor, 3.2);
-  ctx.font = `900 ${unitPx}px ${MONO}`;
-  crispText(ctx, unitStr, sx + numW + gap, my + 1, '#f8f0dc', 2.4);
-  ctx.restore();
-}
-
 function drawCompassTape(ctx, width, plane, mission) {
-  const tapeW = Math.min(356, width * 0.33), tapeH = 32, x0 = (width - tapeW) * 0.5, y0 = 12, centerX = width * 0.5;
+  const tapeW = Math.min(344, width * 0.31), tapeH = 38, x0 = (width - tapeW) * 0.5, y0 = 12, centerX = width * 0.5;
   const headingDeg = (((plane.yaw * 180) / Math.PI) % 360 + 360) % 360;
 
   ctx.save();
-  drawBackingPlate(ctx, x0, y0, tapeW, tapeH, 7, 'rgba(248, 240, 220, 0.42)');
-  roundRect(ctx, x0, y0, tapeW, tapeH, 7);
+  drawBackingPlate(ctx, x0, y0, tapeW, tapeH, 8, 'rgba(248, 240, 220, 0.44)');
+  roundRect(ctx, x0, y0, tapeW, tapeH, 8);
   ctx.clip();
 
-  const pxPerDeg = tapeW / 110;
+  const pxPerDeg = tapeW / 112;
   const startDeg = Math.floor((headingDeg - 60) / 5) * 5, endDeg = Math.ceil((headingDeg + 60) / 5) * 5;
   const cardinals = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
   ctx.font = `800 12px ${MONO}`;
   ctx.textAlign = 'center';
 
   for (let d = startDeg; d <= endDeg; d += 5) {
-    const tx = centerX + (d - headingDeg) * pxPerDeg, norm = ((d % 360) + 360) % 360, major = norm % 15 === 0;
-    ctx.strokeStyle = major ? 'rgba(248,240,220,0.92)' : 'rgba(248,240,220,0.46)';
+    const tx = centerX + (d - headingDeg) * pxPerDeg;
+    if (Math.abs(tx - centerX) < 52) continue;
+    const norm = ((d % 360) + 360) % 360, major = norm % 15 === 0;
+    ctx.strokeStyle = major ? 'rgba(248,240,220,0.92)' : 'rgba(248,240,220,0.44)';
     ctx.lineWidth = major ? 1.5 : 1;
     strokeLine(ctx, tx, y0 + tapeH, tx, y0 + tapeH - (major ? 9 : 5));
     if (cardinals[norm]) {
       ctx.fillStyle = norm === 0 ? '#ff7b6b' : '#ffcf54';
-      ctx.fillText(cardinals[norm], tx, y0 + 14);
+      ctx.fillText(cardinals[norm], tx, y0 + 16);
     } else if (norm % 30 === 0) {
       ctx.fillStyle = 'rgba(248,240,220,0.9)';
-      ctx.fillText(String(norm / 10).padStart(2, '0'), tx, y0 + 14);
+      ctx.fillText(String(norm / 10).padStart(2, '0'), tx, y0 + 16);
     }
   }
 
   if (mission && mission.arrowTarget) {
     const brgDeg = (((Math.atan2(mission.arrowTarget.x - plane.x, mission.arrowTarget.z - plane.z) * 180) / Math.PI) % 360 + 360) % 360;
-    const bx = centerX + clamp(((brgDeg - headingDeg + 540) % 360) - 180, -52, 52) * pxPerDeg;
-    ctx.fillStyle = '#ffcf54';
-    ctx.beginPath();
-    ctx.moveTo(bx, y0 + tapeH - 2);
-    ctx.lineTo(bx - 5, y0 + tapeH - 9);
-    ctx.lineTo(bx + 5, y0 + tapeH - 9);
-    ctx.closePath();
-    ctx.fill();
+    const rawDelta = ((brgDeg - headingDeg + 540) % 360) - 180;
+    if (Math.abs(rawDelta) * pxPerDeg >= 54) {
+      const bx = centerX + clamp(rawDelta, -52, 52) * pxPerDeg;
+      ctx.fillStyle = '#ffcf54';
+      ctx.beginPath();
+      ctx.moveTo(bx, y0 + tapeH - 2);
+      ctx.lineTo(bx - 5, y0 + tapeH - 9);
+      ctx.lineTo(bx + 5, y0 + tapeH - 9);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
+  ctx.restore();
+
+  const capW = 98, capH = tapeH - 6, capX = centerX - capW * 0.5, capY = y0 + 3;
+  ctx.save();
+  roundRect(ctx, capX, capY, capW, capH, 6);
+  ctx.fillStyle = 'rgba(7, 15, 25, 0.98)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(246, 185, 77, 0.88)';
+  ctx.lineWidth = 1.7;
+  ctx.stroke();
+
+  const shownDeg = Math.round(headingDeg) % 360;
+  const degStr = `${String(shownDeg === 0 ? 360 : shownDeg).padStart(3, '0')}°`;
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'center';
+  ctx.font = `900 18.5px ${MONO}`;
+  crispText(ctx, degStr, centerX + 1, capY + capH * 0.54, '#ffffff', 2.6);
   ctx.restore();
 
   ctx.fillStyle = '#f6b94d';
   ctx.beginPath();
-  ctx.moveTo(centerX, y0 + 6);
-  ctx.lineTo(centerX - 5.5, y0 - 1);
-  ctx.lineTo(centerX + 5.5, y0 - 1);
+  ctx.moveTo(centerX, y0 + 4);
+  ctx.lineTo(centerX - 5, y0 - 2);
+  ctx.lineTo(centerX + 5, y0 - 2);
   ctx.closePath();
   ctx.fill();
-
-  const boxW = 160, boxH = 34, boxY = y0 + tapeH + 4;
-  drawBackingPlate(ctx, centerX - boxW * 0.5, boxY, boxW, boxH, 7, 'rgba(246, 185, 77, 0.84)');
-  const shownDeg = Math.round(headingDeg) % 360;
-  const degStr = `${String(shownDeg === 0 ? 360 : shownDeg).padStart(3, '0')}°`;
-
-  ctx.save();
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.font = `900 13.5px ${MONO}`;
-  const lblW = ctx.measureText('HDG').width;
-  ctx.font = `900 23.5px ${MONO}`;
-  const valW = ctx.measureText(degStr).width;
-  const sx = centerX - (lblW + 7 + valW) * 0.5, my = boxY + boxH * 0.54;
-  ctx.font = `900 13.5px ${MONO}`;
-  crispText(ctx, 'HDG', sx, my, '#f6b94d', 2.4);
-  ctx.font = `900 23.5px ${MONO}`;
-  crispText(ctx, degStr, sx + lblW + 7, my, '#ffffff', 3.0);
-  ctx.restore();
-}
-
-function drawWindReadout(ctx, width, plane, mission) {
-  const wind = (mission && mission.wind) || { vx: 0, vz: -1.5, speedKts: 3, crosswindKts: 0 };
-  const xw = (wind.crosswindKts || 0) >= 8;
-  const w = 132, h = 34, y = 48;
-  const x = Math.min(width * 0.5 + 88, width - 262 - w);
-  if (x < width * 0.5 + 82) return;
-
-  ctx.save();
-  drawBackingPlate(ctx, x, y, w, h, 7, xw ? 'rgba(255, 196, 84, 0.88)' : 'rgba(248, 240, 220, 0.45)');
-
-  const ax = x + 20, ay = y + h * 0.5;
-  const relAng = Math.atan2(wind.vx || 0, wind.vz || -1) - plane.yaw;
-  ctx.save();
-  ctx.translate(ax, ay);
-  ctx.rotate(relAng);
-  ctx.strokeStyle = xw ? '#ffcf54' : '#86e5ff';
-  ctx.fillStyle = xw ? '#ffcf54' : '#86e5ff';
-  ctx.lineWidth = 2.2;
-  strokeLine(ctx, 0, 8, 0, -6);
-  ctx.beginPath();
-  ctx.moveTo(0, -9.5);
-  ctx.lineTo(5, -2);
-  ctx.lineTo(-5, -2);
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  ctx.font = `900 10px ${SANS}`;
-  crispText(ctx, xw ? 'XWND' : 'WIND', x + 35, y + 11, xw ? '#ffcf54' : 'rgba(248,240,220,0.78)', 2.0);
-  ctx.font = `900 15.5px ${MONO}`;
-  crispText(ctx, `${Math.round(wind.speedKts || 0)} KT`, x + 35, y + 24.5, xw ? '#ffe89c' : '#ffffff', 2.4);
-  ctx.restore();
 }
 
 function drawNextRingPointer(ctx, width, height, camera, mission, projection) {
@@ -423,41 +366,25 @@ function drawScorePopups(ctx, width, mission) {
 
 function drawGuideArrow(ctx, width, height, plane, target, projection) {
   const dx = target.x - plane.x, dy = target.y - plane.y, dz = target.z - plane.z;
-  const dist = Math.round(Math.hypot(dx, dy, dz));
   const cx = dx * projection.camRight.x + dy * projection.camRight.y + dz * projection.camRight.z;
   const cy = dx * projection.camUp.x + dy * projection.camUp.y + dz * projection.camUp.z;
   const cz = dx * projection.camForward.x + dy * projection.camForward.y + dz * projection.camForward.z;
 
-  const arrowX = width * 0.5, arrowY = 101;
+  const arrowX = width * 0.5, arrowY = 63;
   ctx.save();
   ctx.translate(arrowX, arrowY);
   ctx.rotate(cz > 0 && Math.hypot(cx, cy) < cz * 0.14 ? 0 : Math.atan2(cx, cy));
   ctx.fillStyle = '#ffcf54';
   ctx.strokeStyle = '#09111a';
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 2.0;
   ctx.beginPath();
-  ctx.moveTo(0, -13);
-  ctx.lineTo(9.5, 7);
-  ctx.lineTo(0, 3);
-  ctx.lineTo(-9.5, 7);
+  ctx.moveTo(0, -10);
+  ctx.lineTo(7.5, 5.5);
+  ctx.lineTo(0, 2.2);
+  ctx.lineTo(-7.5, 5.5);
   ctx.closePath();
   ctx.fill();
   ctx.stroke();
-  ctx.restore();
-
-  const tag = `${target.label} • ${dist}m`;
-  ctx.save();
-  ctx.font = `800 12.5px ${SANS}`;
-  const pillW = Math.ceil(ctx.measureText(tag).width) + 20;
-  roundRect(ctx, arrowX - pillW * 0.5, arrowY + 11, pillW, 21, 6);
-  ctx.fillStyle = 'rgba(4, 10, 17, 0.9)';
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(246, 185, 77, 0.58)';
-  ctx.lineWidth = 1.2;
-  ctx.stroke();
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  crispText(ctx, tag, arrowX, arrowY + 22, '#ffe89c', 2.2);
   ctx.restore();
 
   const tp = projection.projectPoint(target.x, target.y, target.z);
@@ -468,9 +395,9 @@ function drawGuideArrow(ctx, width, height, plane, target, projection) {
   }
 }
 
-function drawObjectivePanel(ctx, width, mission) {
+function drawObjectivePanel(ctx, width, mission, plane) {
   if (!mission) return;
-  const x = 14, y = 12, h = 82, w = Math.min(444, Math.max(296, Math.floor((width - 360) * 0.5 - 20)));
+  const x = 14, y = 12, h = 74, w = Math.min(436, Math.max(292, Math.floor((width - 356) * 0.5 - 20)));
   ctx.save();
   drawBackingPlate(ctx, x, y, w, h, 8, 'rgba(248, 240, 220, 0.42)');
   ctx.fillStyle = '#f6b94d';
@@ -479,28 +406,60 @@ function drawObjectivePanel(ctx, width, mission) {
 
   ctx.textAlign = 'left';
   const tod = mission.palette ? ` • ${mission.palette.name}` : '';
-  ctx.font = `800 11.5px ${SANS}`;
-  crispText(ctx, `SORTIE ${mission.id + 1} • ${mission.code}${tod}`, x + 15, y + 20, '#f6b94d', 2.2, w - 24);
-  ctx.font = `800 20px ${SANS}`;
-  crispText(ctx, mission.objectiveText, x + 15, y + 48, '#ffffff', 3.2, w - 24);
-  ctx.font = `600 12px ${SANS}`;
-  crispText(ctx, mission.detailText, x + 15, y + 69, 'rgba(248, 240, 220, 0.9)', 2.0, w - 24);
+  const distTag =
+    mission.arrowTarget && plane
+      ? ` • ${Math.round(Math.hypot(mission.arrowTarget.x - plane.x, mission.arrowTarget.y - plane.y, mission.arrowTarget.z - plane.z))}m`
+      : '';
+  ctx.font = `800 11px ${SANS}`;
+  crispText(ctx, `SORTIE ${mission.id + 1} • ${mission.code}${tod}${distTag}`, x + 15, y + 19, '#f6b94d', 2.2, w - 24);
+  ctx.font = `800 19px ${SANS}`;
+  crispText(ctx, mission.objectiveText, x + 15, y + 44, '#ffffff', 3.0, w - 24);
+  ctx.font = `600 11.5px ${SANS}`;
+  crispText(ctx, mission.detailText, x + 15, y + 63, 'rgba(248, 240, 220, 0.88)', 2.0, w - 24);
   ctx.restore();
 }
 
-function drawScorePanel(ctx, width, plane, mission, camera, audio, input) {
-  const w = 234, h = 82, x = width - w - 14, y = 12;
+function drawScorePanel(ctx, width, plane, mission) {
+  const w = 198, h = 74, x = width - w - 14, y = 12;
+  const wind = (mission && mission.wind) || { vx: 0, vz: -1.5, speedKts: 3, crosswindKts: 0 };
+  const xw = (wind.crosswindKts || 0) >= 8;
+
   ctx.save();
-  drawBackingPlate(ctx, x, y, w, h, 8, 'rgba(248, 240, 220, 0.42)');
+  drawBackingPlate(ctx, x, y, w, h, 8, xw ? 'rgba(255, 196, 84, 0.62)' : 'rgba(248, 240, 220, 0.42)');
   ctx.textAlign = 'left';
-  ctx.font = `800 11.5px ${SANS}`;
-  crispText(ctx, 'SORTIE SCORE', x + 14, y + 20, '#f6b94d', 2.2);
+  ctx.font = `800 11px ${SANS}`;
+  crispText(ctx, 'SORTIE SCORE', x + 14, y + 19, '#f6b94d', 2.0);
   ctx.textAlign = 'right';
-  ctx.font = `900 29px ${MONO}`;
-  crispText(ctx, String(mission ? mission.score : 0).padStart(5, '0'), x + w - 14, y + 51, '#ffcf54', 3.2);
+  ctx.font = `900 27px ${MONO}`;
+  crispText(ctx, String(mission ? mission.score : 0).padStart(5, '0'), x + w - 14, y + 46, '#ffcf54', 3.0);
+
+  const ax = x + 22, ay = y + 61;
+  const relAng = Math.atan2(wind.vx || 0, wind.vz || -1) - plane.yaw;
+  ctx.save();
+  ctx.translate(ax, ay);
+  ctx.rotate(relAng);
+  ctx.strokeStyle = xw ? '#ffcf54' : '#86e5ff';
+  ctx.fillStyle = xw ? '#ffcf54' : '#86e5ff';
+  ctx.lineWidth = 2.0;
+  strokeLine(ctx, 0, 5.5, 0, -4.5);
+  ctx.beginPath();
+  ctx.moveTo(0, -7);
+  ctx.lineTo(4, -1.2);
+  ctx.lineTo(-4, -1.2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+
   ctx.textAlign = 'left';
-  ctx.font = `700 10.5px ${MONO}`;
-  crispText(ctx, `CAM:${camera.mode === 'cockpit' ? 'COCKPIT' : 'CHASE'}[C] • ${audio.isMuted() ? 'MUTE' : 'SND'}[M] • ${input.invertPitch ? 'INV' : 'NRM'}[I]`, x + 14, y + 70, 'rgba(248, 240, 220, 0.86)', 1.8, w - 24);
+  ctx.font = `800 11.5px ${MONO}`;
+  crispText(
+    ctx,
+    `${xw ? 'XWND' : 'WIND'} ${Math.round(wind.speedKts || 0)} KT`,
+    x + 35,
+    y + 64,
+    xw ? '#ffe89c' : 'rgba(248, 240, 220, 0.86)',
+    2.0
+  );
   ctx.restore();
 }
 
@@ -665,15 +624,15 @@ function drawAltimeterGauge(ctx, cx, cy, r, altFeet, altMeters, backlit = false)
   ctx.font = `800 ${Math.max(7, Math.round(r * 0.15))}px ${SANS}`;
   ctx.fillText('ALTITUDE', cx, cy - r * 0.28);
 
-  roundRect(ctx, cx - r * 0.36, cy + r * 0.24, r * 0.72, r * 0.28, 4);
+  roundRect(ctx, cx - r * 0.42, cy + r * 0.24, r * 0.84, r * 0.28, 4);
   ctx.fillStyle = '#080f16';
   ctx.fill();
   ctx.strokeStyle = 'rgba(246,185,77,0.55)';
   ctx.lineWidth = 1;
   ctx.stroke();
   ctx.fillStyle = '#ffe38c';
-  ctx.font = `700 ${Math.max(8, Math.round(r * 0.17))}px ${MONO}`;
-  ctx.fillText(`${Math.max(0, Math.round(altMeters))} M`, cx, cy + r * 0.39);
+  ctx.font = `700 ${Math.max(8, Math.round(r * 0.165))}px ${MONO}`;
+  ctx.fillText(`${Math.max(0, Math.round(altFeet))} FT`, cx, cy + r * 0.39);
 
   const clampedFt = Math.max(0, altFeet);
   drawNeedle(ctx, cx, cy, -Math.PI * 0.5 + ((clampedFt / 10000) % 1) * Math.PI * 2, r * 0.12, r * 0.56, 3.2, '#f8c252');

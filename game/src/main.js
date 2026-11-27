@@ -1,6 +1,7 @@
 // Boot, HiDPI canvas loop, state machine (menu/fly/paused/ended), debrief card, and UI wiring.
 
 import { createInputController } from './input.js';
+import { createCampaignProgress, isSortieUnlocked, recordSortieCompletion, renderDispatchCards, renderProgressionScreen, setCampaignSnapshot } from './progression.js';
 import { createFlightAudio } from './audio.js';
 import { createArchipelago } from './terrain.js';
 import { computeAircraftBasis, createAircraftState, createChaseCamera, stepFlightPhysics, updateChaseCamera } from './flight-model.js';
@@ -13,8 +14,16 @@ const ctx = canvas.getContext('2d');
 const byId = (id) => document.getElementById(id);
 
 const menuPanel = byId('menu-panel');
+const progressionPanel = byId('progression-panel');
 const pausePanel = byId('pause-panel');
 const resultPanel = byId('result-panel');
+const progElements = {
+  totals: byId('prog-totals'),
+  debriefStrip: byId('prog-debrief-strip'),
+  grid: byId('prog-cards-grid'),
+  hint: byId('prog-hint'),
+  launchBtn: byId('prog-launch-btn'),
+};
 const debriefKicker = byId('debrief-kicker');
 const resultBadge = byId('result-badge');
 const resultTitle = byId('result-title');
@@ -30,9 +39,11 @@ const missionButtonsWrap = byId('mission-buttons');
 const world = createArchipelago();
 const input = createInputController(window);
 const audio = createFlightAudio();
+const campaignProgress = createCampaignProgress();
 
 let selectedMissionIndex = 0;
-let mode = 'menu'; // 'menu' | 'fly' | 'paused' | 'ended'
+let lastPlayedMissionIndex = 0;
+let mode = 'menu'; // 'menu' | 'progression' | 'fly' | 'paused' | 'ended'
 let worldTime = 4.2;
 let mission = createMissionState(selectedMissionIndex, world);
 let plane = createAircraftState(mission.spawn);
@@ -52,17 +63,17 @@ function resizeCanvas() {
 
 function syncPanels() {
   menuPanel.classList.toggle('hidden', mode !== 'menu');
+  progressionPanel.classList.toggle('hidden', mode !== 'progression');
   pausePanel.classList.toggle('hidden', mode !== 'paused');
   resultPanel.classList.toggle('hidden', mode !== 'ended');
 
-  const buttons = missionButtonsWrap.querySelectorAll('.mission-btn');
-  buttons.forEach((btn) => {
-    const idx = Number(btn.dataset.mission);
-    btn.classList.toggle('selected', idx === selectedMissionIndex);
-  });
+  renderDispatchCards(campaignProgress, selectedMissionIndex, missionButtonsWrap);
+  if (mode === 'progression') {
+    renderProgressionScreen(campaignProgress, selectedMissionIndex, progElements);
+  }
 }
 
-function loadMissionPreview(index) {
+function setMissionBackdrop(index) {
   selectedMissionIndex = ((index % MISSIONS.length) + MISSIONS.length) % MISSIONS.length;
   mission = createMissionState(selectedMissionIndex, world);
   const previewSpawn =
@@ -71,11 +82,30 @@ function loadMissionPreview(index) {
       : mission.spawn;
   plane = createAircraftState(previewSpawn);
   camera = createChaseCamera(plane);
+}
+
+function loadMissionPreview(index) {
+  setMissionBackdrop(index);
+  syncPanels();
+}
+
+function openProgressionView(preferredIndex = selectedMissionIndex) {
+  let target = ((preferredIndex % MISSIONS.length) + MISSIONS.length) % MISSIONS.length;
+  if (!isSortieUnlocked(campaignProgress, target)) {
+    target = campaignProgress.entries.reduce((best, e, i) => (e.unlocked ? i : best), 0);
+  }
+  mode = 'progression';
+  setMissionBackdrop(target);
+  updateChaseCamera(camera, plane, world, 0.35);
+  if (progElements.hint) {
+    progElements.hint.textContent = 'Complete each sortie to unlock the next archipelago leg.';
+  }
   syncPanels();
 }
 
 function startSortie(index = selectedMissionIndex) {
   selectedMissionIndex = ((index % MISSIONS.length) + MISSIONS.length) % MISSIONS.length;
+  lastPlayedMissionIndex = selectedMissionIndex;
   const savedCameraMode = camera ? camera.mode : 'chase';
   mission = createMissionState(selectedMissionIndex, world);
   plane = createAircraftState(mission.spawn);
@@ -105,6 +135,7 @@ function openResultDebrief() {
   const grade = mission.landingGrade || (success ? 'FIRM' : 'CRASH');
   const stars = mission.stars || computeLandingStars(grade, success);
   const stats = mission.landingStats || { sinkRate: 0, speedKts: plane.speed * 1.94384, centerlineOffset: null };
+  recordSortieCompletion(campaignProgress, mission, stats);
 
   debriefKicker.textContent = `Sortie ${mission.id + 1} • ${mission.palette.name} Flight Debrief`;
   resultBadge.textContent = success ? 'Sortie Complete' : 'Sortie Ended';
@@ -155,7 +186,7 @@ function openResultDebrief() {
     `<div class="score-row"><span>Hull Bonus (${Math.round(plane.hull)}%)</span><strong>+${mission.hullBonus}</strong></div>`,
   ].join('');
 
-  byId('next-sortie-btn').textContent = success ? 'Next Sortie (Enter)' : 'Fly Again (Enter)';
+  byId('next-sortie-btn').textContent = success ? 'Sortie Progression (Enter)' : 'Fly Again (Enter)';
   syncPanels();
 }
 
@@ -178,19 +209,29 @@ function handleActions() {
       updateChaseCamera(camera, plane, world, 0.25);
     } else if (action.type === 'selectMission') {
       if (mode === 'menu') loadMissionPreview(action.value);
-      else startSortie(action.value);
+      else if (mode === 'progression') {
+        if (isSortieUnlocked(campaignProgress, action.value)) openProgressionView(action.value);
+        else startSortie(action.value);
+      } else startSortie(action.value);
     } else if (action.type === 'confirm') {
       if (mode === 'menu') {
         startSortie(selectedMissionIndex);
+      } else if (mode === 'progression') {
+        if (isSortieUnlocked(campaignProgress, selectedMissionIndex)) {
+          startSortie(selectedMissionIndex);
+        }
       } else if (mode === 'paused') {
         mode = 'fly';
         syncPanels();
       } else if (mode === 'ended') {
-        const nextIdx = mission.completed ? (selectedMissionIndex + 1) % MISSIONS.length : selectedMissionIndex;
-        startSortie(nextIdx);
+        if (mission.completed && !mission.failed) {
+          openProgressionView((lastPlayedMissionIndex + 1) % MISSIONS.length);
+        } else {
+          startSortie(lastPlayedMissionIndex);
+        }
       }
     } else if (action.type === 'restart') {
-      startSortie(selectedMissionIndex);
+      startSortie(mode === 'progression' ? lastPlayedMissionIndex : selectedMissionIndex);
     } else if (action.type === 'pause') {
       if (mode === 'fly' || mode === 'paused') {
         mode = mode === 'fly' ? 'paused' : 'fly';
@@ -224,7 +265,7 @@ function stepSimulation(dt) {
   worldTime += dt;
   handleActions();
 
-  if (mode === 'menu') {
+  if (mode === 'menu' || mode === 'progression') {
     stepMenuBackdrop(dt);
     audio.updateFlightSound({ active: false, dt });
     return;
@@ -315,12 +356,39 @@ missionButtonsWrap.addEventListener('dblclick', (event) => {
 });
 
 document.getElementById('start-sortie-btn').addEventListener('click', () => input.triggerAction('confirm'));
+document.getElementById('open-progression-btn').addEventListener('click', () => {
+  audio.unlock();
+  openProgressionView(selectedMissionIndex);
+});
+document.getElementById('prog-launch-btn').addEventListener('click', () => input.triggerAction('confirm'));
+document.getElementById('prog-retry-btn').addEventListener('click', () => input.triggerAction('restart'));
+document.getElementById('prog-menu-btn').addEventListener('click', () => input.triggerAction('menu'));
+progElements.grid.addEventListener('click', (event) => {
+  const card = event.target.closest('.prog-card');
+  if (!card) return;
+  audio.unlock();
+  const idx = Number(card.dataset.sortie);
+  if (isSortieUnlocked(campaignProgress, idx)) {
+    openProgressionView(idx);
+  } else if (progElements.hint) {
+    progElements.hint.textContent = `Sortie ${idx + 1} is locked — complete Sortie ${idx} first!`;
+  }
+});
+progElements.grid.addEventListener('dblclick', (event) => {
+  const card = event.target.closest('.prog-card');
+  if (!card) return;
+  const idx = Number(card.dataset.sortie);
+  if (isSortieUnlocked(campaignProgress, idx)) startSortie(idx);
+});
 document.getElementById('resume-btn').addEventListener('click', () => input.triggerAction('pause'));
 document.getElementById('pause-restart-btn').addEventListener('click', () => input.triggerAction('restart'));
 document.getElementById('pause-menu-btn').addEventListener('click', () => input.triggerAction('menu'));
 document.getElementById('next-sortie-btn').addEventListener('click', () => input.triggerAction('confirm'));
 document.getElementById('retry-sortie-btn').addEventListener('click', () => input.triggerAction('restart'));
-document.getElementById('result-menu-btn').addEventListener('click', () => input.triggerAction('menu'));
+document.getElementById('result-menu-btn').addEventListener('click', () => {
+  audio.unlock();
+  openProgressionView(selectedMissionIndex);
+});
 
 window.addEventListener('resize', () => {
   resizeCanvas();
@@ -329,7 +397,7 @@ window.addEventListener('resize', () => {
 
 // Clean inspection / deterministic driver hook for automated verification
 window.skylineCourier = {
-  getState: () => ({ mode, selectedMissionIndex, plane, camera, mission, worldTime }),
+  getState: () => ({ mode, selectedMissionIndex, plane, camera, mission, worldTime, campaignProgress }),
   startMission: (idx) => {
     startSortie(idx);
     renderFrame();
@@ -337,6 +405,15 @@ window.skylineCourier = {
   openMenu: (idx = 0) => {
     mode = 'menu';
     loadMissionPreview(idx);
+    renderFrame();
+  },
+  openProgression: (idx = selectedMissionIndex) => {
+    openProgressionView(idx);
+    renderFrame();
+  },
+  setProgression: (snapshot = {}) => {
+    setCampaignSnapshot(campaignProgress, snapshot);
+    syncPanels();
     renderFrame();
   },
   openDebrief: () => {

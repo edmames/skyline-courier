@@ -32,7 +32,13 @@
     .mission-btn.selected { background: rgba(216, 59, 45, 0.26); border-color: var(--gold); box-shadow: inset 0 0 0 1px rgba(246, 185, 77, 0.45); }
     .mission-btn .m-num { font-size: 10px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: var(--gold); display: block; margin-bottom: 2px; }
     .mission-btn .m-name { font-size: 13px; font-weight: 800; display: block; margin-bottom: 3px; }
-    .mission-btn .m-desc { font-size: 11px; line-height: 1.28; color: var(--text-dim); display: block; }
+    .mission-btn .m-desc { font-size: 11px; line-height: 1.28; color: var(--text-dim); display: block; margin-bottom: 5px; }
+    .mission-btn.is-locked { opacity: 0.78; border-style: dashed; }
+    .m-prog-row { display: flex; align-items: center; justify-content: space-between; padding-top: 4px; border-top: 1px solid rgba(248, 240, 220, 0.14); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 800; }
+    .m-stars { color: rgba(248, 240, 220, 0.55); letter-spacing: 0.08em; }
+    .m-stars.lit { color: #ffcf54; }
+    .m-best { color: #92f9be; font-size: 10.5px; }
+    .mission-btn.is-locked .m-best { color: #ffb4a8; }
     .menu-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
     .controls-line { font-size: 11px; color: var(--text-dim); line-height: 1.4; }
     .controls-line kbd { display: inline-block; padding: 1px 5px; border-radius: 4px; background: rgba(255, 255, 255, 0.13); border: 1px solid rgba(255, 255, 255, 0.24); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 10px; color: #fff; }
@@ -81,7 +87,62 @@
     .score-row { display: flex; justify-content: space-between; color: var(--text-dim); }
     .score-row strong { color: #fff; font-family: ui-monospace, SFMono-Regular, monospace; }
     .result-reason { font-size: 12.5px; color: var(--text-dim); margin-bottom: 12px; }
-    .button-row { display: flex; justify-content: center; gap: 10px; }
+    .button-row { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; }
+    #progression-panel {
+      top: 50%; transform: translate(-50%, -50%); width: min(1108px, calc(100vw - 28px));
+      padding: 0; overflow: hidden; background: linear-gradient(180deg, rgba(8, 17, 29, 0.94), rgba(4, 10, 18, 0.96));
+      border: 2px solid rgba(246, 185, 77, 0.72); border-top: 5px solid var(--gold);
+    }
+    .prog-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 24px 12px; background: rgba(246, 185, 77, 0.1); border-bottom: 1px solid rgba(248, 240, 220, 0.2); }
+    .prog-brand-kicker { display: block; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; color: var(--gold); margin-bottom: 2px; }
+    .prog-brand-title { font-size: 26px; font-weight: 900; letter-spacing: 0.05em; text-transform: uppercase; color: #ffffff; }
+    .prog-totals { display: flex; align-items: center; gap: 12px; }
+    .camp-tot-stars, .camp-tot-score { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 22px; font-weight: 900; padding: 6px 15px; border-radius: 9px; letter-spacing: 0.04em; }
+    .camp-tot-stars { background: rgba(246, 185, 77, 0.2); border: 2px solid #f6b94d; color: #ffdf78; }
+    .camp-tot-score { background: rgba(255, 255, 255, 0.08); border: 1.5px solid rgba(248, 240, 220, 0.34); color: #ffffff; }
+    .prog-debrief-strip { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 14px 24px 2px; padding: 11px 18px; border-radius: 10px; background: rgba(16, 52, 38, 0.56); border: 2px solid rgba(88, 232, 150, 0.65); }
+    .p-debrief-left { display: flex; align-items: center; gap: 14px; }
+    .p-grade-pill { display: inline-block; padding: 6px 16px; border-radius: 8px; font-size: 25px; font-weight: 900; letter-spacing: 0.08em; text-transform: uppercase; }
+    .p-grade-pill.g-smooth { background: rgba(46, 204, 113, 0.28); border: 2px solid #58e896; color: #96ffd0; }
+    .p-grade-pill.g-firm { background: rgba(246, 196, 83, 0.24); border: 2px solid #f6c453; color: #ffe48f; }
+    .p-grade-pill.g-rough { background: rgba(255, 148, 77, 0.24); border: 2px solid #ff944d; color: #ffc294; }
+    .p-grade-pill.g-crash { background: rgba(231, 76, 60, 0.28); border: 2px solid #ff6252; color: #ffaba1; }
+    .p-debrief-stars { display: flex; align-items: center; gap: 4px; }
+    .deb-mini-star { width: 30px; height: 30px; display: block; }
+    .deb-mini-star.lit { filter: drop-shadow(0 0 6px rgba(255, 206, 78, 0.75)); }
+    .p-debrief-copy { display: flex; flex-direction: column; gap: 2px; text-align: left; }
+    .p-debrief-kicker { font-size: 14px; font-weight: 900; letter-spacing: 0.08em; color: #ffffff; }
+    .p-debrief-stats { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13.5px; font-weight: 800; color: #c8f7dc; }
+    .p-debrief-score { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 30px; font-weight: 900; color: #ffcf54; white-space: nowrap; }
+    .p-debrief-score span { font-size: 15px; color: var(--cream); }
+    .prog-cards-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; padding: 14px 24px 16px; }
+    .prog-card { display: flex; flex-direction: column; align-items: stretch; text-align: left; padding: 16px 18px; border-radius: 12px; background: rgba(13, 25, 40, 0.92); border: 2px solid rgba(248, 240, 220, 0.26); color: var(--cream); cursor: pointer; transition: transform 0.12s ease; }
+    .prog-card:hover { filter: brightness(1.06); }
+    .prog-card.card-complete { background: linear-gradient(180deg, rgba(16, 44, 36, 0.92), rgba(9, 24, 23, 0.95)); border-color: rgba(88, 232, 150, 0.72); }
+    .prog-card.card-ready { background: linear-gradient(180deg, rgba(44, 33, 16, 0.92), rgba(18, 22, 32, 0.95)); border-color: rgba(246, 185, 77, 0.85); }
+    .prog-card.card-locked { background: linear-gradient(180deg, rgba(16, 20, 29, 0.92), rgba(9, 12, 19, 0.96)); border-color: rgba(255, 122, 106, 0.48); border-style: dashed; }
+    .prog-card.selected { box-shadow: 0 0 0 3px rgba(246, 185, 77, 0.55), 0 12px 28px rgba(0, 0, 0, 0.45); border-color: #ffd875; }
+    .prog-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+    .prog-num { font-size: 13px; font-weight: 900; letter-spacing: 0.08em; color: var(--gold); text-transform: uppercase; }
+    .s-status { display: inline-flex; align-items: center; gap: 5px; padding: 4px 11px; border-radius: 999px; font-size: 13.5px; font-weight: 900; letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; }
+    .status-complete { background: rgba(46, 204, 113, 0.28); border: 1.8px solid #58e896; color: #96ffd0; }
+    .status-ready { background: rgba(246, 185, 77, 0.26); border: 1.8px solid #ffcf54; color: #ffe89e; }
+    .status-locked { background: rgba(224, 72, 58, 0.26); border: 1.8px solid #ff7d6e; color: #ffc0b8; }
+    .lock-ico { width: 14px; height: 14px; display: inline-block; }
+    .prog-title { font-size: 25px; font-weight: 900; letter-spacing: 0.02em; color: #ffffff; margin-bottom: 4px; line-height: 1.12; }
+    .prog-card.card-locked .prog-title { color: rgba(248, 240, 220, 0.78); }
+    .prog-tag { font-size: 13.5px; font-weight: 700; color: rgba(248, 240, 220, 0.82); margin-bottom: 13px; }
+    .prog-stars-box { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 11px 10px; margin-bottom: 12px; border-radius: 9px; background: rgba(3, 8, 15, 0.72); border: 1.5px solid rgba(248, 240, 220, 0.16); }
+    .prog-star { width: 44px; height: 44px; display: block; }
+    .prog-star.lit { filter: drop-shadow(0 0 8px rgba(255, 206, 78, 0.8)); }
+    .prog-best-row { display: flex; align-items: baseline; justify-content: space-between; padding: 9px 13px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); border: 1px solid rgba(248, 240, 220, 0.18); margin-top: auto; }
+    .prog-best-lbl { font-size: 12px; font-weight: 900; letter-spacing: 0.09em; color: rgba(248, 240, 220, 0.75); }
+    .prog-best-val { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 28px; font-weight: 900; color: #ffcf54; letter-spacing: 0.03em; }
+    .prog-card.card-ready .prog-best-val { font-size: 22px; color: #ffe89e; }
+    .prog-card.card-locked .prog-best-val { font-size: 20px; color: #ffb4a8; }
+    .prog-footer { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 24px 16px; background: rgba(0, 0, 0, 0.32); border-top: 1px solid rgba(248, 240, 220, 0.16); flex-wrap: wrap; }
+    .prog-hint { font-size: 13px; font-weight: 700; color: var(--text-dim); }
+    .prog-launch-btn { font-size: 15px; padding: 10px 22px; }
   </style>
 </head>
 <body>
@@ -107,17 +168,40 @@
             <span class="m-desc">Take off at twilight, fly the circuit, and grease a lit RWY 36 approach.</span>
           </button>
         </div>
-        <div class="menu-footer">
-          <div class="controls-line">
-            <kbd>↑</kbd><kbd>↓</kbd> Pitch (<kbd>I</kbd> Invert) • <kbd>←</kbd><kbd>→</kbd> Bank/Turn •
-            <kbd>W</kbd><kbd>S</kbd> Throttle • <kbd>Space</kbd> Drop Mail • <kbd>C</kbd> Camera • <kbd>P</kbd> Pause • <kbd>R</kbd> Restart
+          <div class="menu-footer">
+            <div class="controls-line">
+              <kbd>↑</kbd><kbd>↓</kbd> Pitch (<kbd>I</kbd> Invert) • <kbd>←</kbd><kbd>→</kbd> Bank/Turn •
+              <kbd>W</kbd><kbd>S</kbd> Throttle • <kbd>Space</kbd> Drop Mail • <kbd>C</kbd> Camera • <kbd>P</kbd> Pause • <kbd>R</kbd> Restart
+            </div>
+            <div class="button-row">
+              <button type="button" id="open-progression-btn" class="secondary-btn">Campaign Log</button>
+              <button type="button" id="start-sortie-btn" class="primary-btn">Fly Sortie (Enter)</button>
+            </div>
           </div>
-          <button type="button" id="start-sortie-btn" class="primary-btn">Fly Sortie (Enter)</button>
+      </section>
+      <section id="progression-panel" class="overlay-card hidden" aria-label="Campaign Sortie Progression">
+        <div class="prog-header">
+          <div>
+            <span class="prog-brand-kicker">Coral Haven Air Mail • 3-Sortie Logbook</span>
+            <div class="prog-brand-title">Sortie Progression</div>
+          </div>
+          <div id="prog-totals" class="prog-totals"></div>
+        </div>
+        <div id="prog-debrief-strip" class="prog-debrief-strip hidden"></div>
+        <div id="prog-cards-grid" class="prog-cards-grid"></div>
+        <div class="prog-footer">
+          <div id="prog-hint" class="prog-hint">Complete each sortie to unlock the next archipelago leg.</div>
+          <div class="button-row">
+            <button type="button" id="prog-launch-btn" class="primary-btn prog-launch-btn">Fly Next Sortie (Enter)</button>
+            <button type="button" id="prog-retry-btn" class="secondary-btn">Retry Last (R)</button>
+            <button type="button" id="prog-menu-btn" class="secondary-btn">Dispatch (Esc)</button>
+          </div>
         </div>
       </section>
       <section id="pause-panel" class="overlay-card hidden" aria-label="Flight Paused">
         <div class="result-title" style="margin-bottom:6px">Flight Paused</div>
-        <p class="result-reason">Instruments holding steady over the archipelago.</p>
+        <p class="result-reason" style="margin-bottom:6px">Instruments holding steady over the archipelago.</p>
+        <p class="controls-line" style="margin-bottom:12px"><kbd>C</kbd> Chase/Cockpit • <kbd>M</kbd> Mute Audio • <kbd>I</kbd> Invert Pitch • <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> Sortie</p>
         <div class="button-row">
           <button type="button" id="resume-btn" class="primary-btn">Resume (P / Enter)</button>
           <button type="button" id="pause-restart-btn" class="secondary-btn">Restart (R)</button>

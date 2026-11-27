@@ -339,14 +339,26 @@ function applyDamage(plane, amount, reason, callbacks) {
   }
 }
 
+function computeApproachFraming(plane) {
+  const lat = clamp(1 - Math.abs(plane.x - RUNWAY.x) / 245, 0, 1);
+  const southIn = clamp((plane.z - (RUNWAY.z - 720)) / 320, 0, 1);
+  const northOut = clamp((RUNWAY.z + 240 - plane.z) / 260, 0, 1);
+  const lowAlt = clamp(1 - Math.max(0, plane.y - (RUNWAY.y + 52)) / 58, 0, 1);
+  return lat * southIn * northOut * lowAlt;
+}
+
 export function createChaseCamera(plane) {
+  const app = computeApproachFraming(plane);
+  const dist = 17.2 + app * 4.4;
+  const height = 4.5 + app * 3.05;
+  const pitchBias = -0.066 + app * 0.03;
   return {
     mode: 'chase',
-    x: plane.x - Math.sin(plane.yaw) * 17.0,
-    y: plane.y + 4.4,
-    z: plane.z - Math.cos(plane.yaw) * 17.0,
+    x: plane.x - Math.sin(plane.yaw) * dist,
+    y: plane.y + height,
+    z: plane.z - Math.cos(plane.yaw) * dist,
     yaw: plane.yaw,
-    pitch: plane.pitch * 0.5 - 0.065,
+    pitch: plane.pitch * 0.5 + pitchBias,
     roll: plane.roll * 0.22,
     fov: (54 * Math.PI) / 180,
   };
@@ -365,13 +377,17 @@ export function updateChaseCamera(camera, plane, world, dt) {
     return;
   }
 
+  const app = computeApproachFraming(plane);
+  const followDist = 17.2 + app * 4.4;
+  const followHeight = 4.5 + app * 3.05;
+  const pitchBias = -0.066 + app * 0.03;
+
   camera.fov = (54 * Math.PI) / 180;
   const yawDiff = wrapAngleSigned(plane.yaw - camera.yaw);
   camera.yaw = wrapAngleSigned(camera.yaw + yawDiff * (1 - Math.exp(-5.4 * dt)));
-  camera.pitch = smoothApproach(camera.pitch, clamp(plane.pitch * 0.62 - 0.068, -0.75, 0.68), 5.2, dt);
+  camera.pitch = smoothApproach(camera.pitch, clamp(plane.pitch * 0.62 + pitchBias, -0.75, 0.68), 5.2, dt);
   camera.roll = smoothApproach(camera.roll, plane.roll * 0.22, 5.0, dt);
 
-  const followDist = 16.8, followHeight = 4.35;
   const desiredX = plane.x - Math.sin(camera.yaw) * Math.cos(camera.pitch * 0.5) * followDist;
   const desiredZ = plane.z - Math.cos(camera.yaw) * Math.cos(camera.pitch * 0.5) * followDist;
   const desiredY = plane.y + followHeight - Math.sin(camera.pitch) * followDist * 0.52;
